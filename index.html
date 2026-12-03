@@ -209,7 +209,7 @@ table.pt td.c,table.pt th.c{text-align:center}
 <script>
 'use strict';
 /* =====================================================================
-   学級編制アプリ  ver.1.9
+   学級編制アプリ  ver.1.10
    ・データは JSON ファイルで保存（ブラウザ内には保存しない）
    ・判定ルール（聞き取りシートの判定欄は v1.6 でなくした。判定はアプリだけで行う）
      配慮レベル  ：A行動・発達(8)＋B生活面(5)＋Cトラブル傾向 の ◎の数
@@ -219,8 +219,8 @@ table.pt td.c,table.pt th.c{text-align:center}
    ・「離したほうがよい子」は絶対条件、「仲の良い子」はできれば同じ学級
    ===================================================================== */
 
-const APP_VERSION = '1.9';
-const APP_UPDATED = '2026-11-18';
+const APP_VERSION = '1.10';
+const APP_UPDATED = '2026-12-03';
 const MARKS = ['', 'なし', '○', '◎'];
 const MARK_CLASS = {'':'blank','なし':'none','○':'sgl','◎':'dbl'};
 const A_ITEMS = [
@@ -650,12 +650,15 @@ function importMerge(p, fname){
    ===================================================================== */
 const HS_ROWS = 3;     // 1項目あたりの記入行（足りなければ Word で行を挿入できる）
 const HS_PH = '▼選ぶ'; // プルダウンの初めの表示（読み込むときは空欄として扱う）
-/* kind：mark＝◎○を付ける／pair＝相手の児童名を選ぶ／flag＝該当する児童を挙げる／text＝児童ごとに内容を書く */
+/* kind：mark＝◎○を付ける／pair＝相手の児童名を選ぶ／flag＝該当する児童を挙げる／text＝児童ごとに内容を書く
+   項目ごとに表の見出しを変えるとき：mh＝◎○の列の見出し／th＝右の列（内容）の見出し（ver.1.10）
+   見出しが変わるところで別の表にする（ページごとにくり返す見出しが合うように） */
 const HS_SECS = [
   {t:'Ａ　行動・発達', mh:'要支援＝◎\n見守り＝○', items:A_ITEMS.map(x=>({k:x.k, l:x.l, h:x.h, kind:'mark'}))},
   {t:'Ｂ　生活面', mh:'要支援＝◎\n見守り＝○', items:B_ITEMS.map(x=>({k:x.k, l:x.l, h:x.h, kind:'mark'}))},
   {t:'Ｃ　人間関係　※学級編制で最も参考にする項目です。必ず「なし」まで確認してください', mh:'要支援＝◎\n見守り＝○', items:[
-    ...C_ITEMS.map(x=>({k:x.k, l:x.l, h:x.k==='leader'?x.h+'\n（あり＝◎）':x.h, kind:'mark', only:x.only})),
+    // リーダー性は「あり＝◎」だけ。該当しない子は書かない（空欄）ので、見出しも要支援／見守りにしない（ver.1.10）
+    ...C_ITEMS.map(x=>({k:x.k, l:x.l, h:x.h, kind:'mark', only:x.only, mh:x.k==='leader'?'あり＝◎\nなし＝空欄':undefined})),
     {k:'friends', l:'仲の良い子', h:'同じ小学校へ進む子同士の組み合わせ', kind:'pair'},
     {k:'apart',   l:'離したほうがよい子', h:'組み合わせと、その理由', kind:'pair'}]},
   {t:'Ｄ　総合', items:[
@@ -668,7 +671,7 @@ const HS_SECS = [
     {k:'e_docs',    l:'提出物・持ち物・送迎に不備が多いご家庭', h:'期限や準備が整っているか', kind:'mark'},
     {k:'e_gap',     l:'園の見立てと保護者の受け止めに差があるご家庭', h:'発達や就学についての認識', kind:'mark'},
     {k:'e_consult', l:'就学・発達の相談歴があるご家庭', h:'園・行政・医療機関等への相談', kind:'mark'},
-    {k:'sibling',   l:'きょうだいが本校に在籍', h:'氏名と学年', kind:'text'},
+    {k:'sibling',   l:'きょうだいが本校に在籍', h:'該当する児童と、きょうだいの学年・氏名', kind:'text', th:'きょうだいの学年と氏名'},   // ver.1.10：見出しを変えた
     {k:'home',      l:'家庭状況で配慮が必要なご家庭', h:'差し支えない範囲で結構です', kind:'text'}]},
 ];
 const HS_ITEMS = HS_SECS.flatMap(s=>s.items);
@@ -777,18 +780,20 @@ function hsDocumentXml(en){
   for(const sec of HS_SECS){
     // 表の見出し（kind ごと）：mark＝◎○の列あり／pair＝相手の児童名の列あり／plain＝児童名と内容だけ
     const hd=(t,w,o)=>wtc(w, wp(wr(t,{b:true,sz:(o&&o.sz)||17}),{jc:'center'}), Object.assign({fill:'D9D9D9'}, o||{}));
-    const colHead = k => k==='pair' ? wtr(['項　目','児童名','相手の児童名','理由・具体的な様子'].map((t,i)=>hd(t,GP[i])), {head:true})
-      : k==='mark' ? wtr([hd('項　目',G[0]), hd('該当する児童名',G[1]), hd(sec.mh,G[2],{sz:15}), hd('具体的な様子・エピソード',G[3])], {head:true})
-      : wtr([hd('項　目',G[0]), hd('該当する児童名',G[1]), hd('具体的な様子・エピソード',G[2]+G[3],{span:2})], {head:true});
+    const EP='具体的な様子・エピソード';
+    const colHead = (k,it) => k==='pair' ? wtr(['項　目','児童名','相手の児童名','理由・具体的な様子'].map((t,i)=>hd(t,GP[i])), {head:true})
+      : k==='mark' ? wtr([hd('項　目',G[0]), hd('該当する児童名',G[1]), hd(it.mh||sec.mh,G[2],{sz:15}), hd(it.th||EP,G[3])], {head:true})
+      : wtr([hd('項　目',G[0]), hd('該当する児童名',G[1]), hd(it.th||EP,G[2]+G[3],{span:2})], {head:true});
     const title = (t)=>wtr([wtc(W, wp(wr(t,{b:true,sz:20,color:'FFFFFF'})), {span:4, fill:'595959'})], {head:true});
     let rows=null, grid=null, lastKind='';
     const flush=()=>{ if(rows){ out.push(wtbl(grid, rows)); sp(120); } };
     for(const it of sec.items){
       const kind = it.kind==='pair' ? 'pair' : it.kind==='mark' ? 'mark' : 'plain';
-      if(kind!==lastKind){
+      const key = kind+'|'+(it.mh||'')+'|'+(it.th||'');   // 列の組み立てか見出しが変わったら、別の表にする
+      if(key!==lastKind){
         // 列の組み立て（kind）が変わるところで別の表にする（ページごとにくり返す見出しが混ざらないように）
         flush(); grid = kind==='pair'?GP:G;
-        rows=[title(rows ? sec.t.split('　※')[0]+'（つづき）' : sec.t), colHead(kind)]; lastKind=kind;
+        rows=[title(rows ? sec.t.split('　※')[0]+'（つづき）' : sec.t), colHead(kind,it)]; lastKind=key;
       }
       for(let r=0;r<HS_ROWS;r++){
         const k = r<HS_ROWS-1;
