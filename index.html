@@ -275,6 +275,27 @@ table.mx{min-width:100%}
 .td-item.g{background:var(--ok-weak);border-color:#b9dfc4;color:var(--ok)}
 .td-item:hover{filter:brightness(.96)}
 @media (max-width:760px){ .todobar{margin:10px 10px 0} }
+/* =====================================================================
+   v1.13 ダッシュボード（段階3）
+   ===================================================================== */
+.dash{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:start}
+.dash .full{grid-column:1/-1}
+.dash .panel{margin:0}
+.dash table.grid th{white-space:nowrap}
+@media (max-width:1100px){ .dash{grid-template-columns:1fr} }
+.flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.flow-step{display:flex;flex-direction:column;gap:2px;text-align:left;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:#fff}
+.flow-step .fs-h{display:flex;align-items:center;gap:6px;font-weight:700}
+.flow-step .fs-mk{width:22px;height:22px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:12px;flex:none;background:#e9edf2;color:#4a5563}
+.flow-step .fs-d{font-size:12px;color:var(--sub)}
+.flow-step.ok{border-color:#b9dfc4}.flow-step.ok .fs-mk{background:var(--ok);color:#fff}
+.flow-step.r{border-color:#e9b8b3;background:var(--ng-weak)}.flow-step.r .fs-mk{background:var(--ng);color:#fff}
+.flow-step.y{border-color:#ecd3a0;background:var(--warn-weak)}.flow-step.y .fs-mk{background:var(--warn);color:#fff}
+.flow-step.b{border-color:#b9d3e8;background:var(--accent-weak)}.flow-step.b .fs-mk{background:var(--accent);color:#fff}
+.flow-step.p{border-color:#d4c1ee;background:#f3ecfb}.flow-step.p .fs-mk{background:var(--chg);color:#fff}
+table.grid tr.go{cursor:pointer}
+table.grid tr.go:hover td{background:var(--accent-weak)}
+td.st-ok{color:var(--ok);font-weight:700} td.st-y{color:var(--warn);font-weight:700} td.st-r{color:var(--ng);font-weight:700}
 </style>
 </head>
 <body>
@@ -302,6 +323,8 @@ table.mx{min-width:100%}
 <div class="shell">
 <!-- v1.11：画面の切り替え（左の目次）。data-tab で画面を選ぶ（render() と click の処理がこの属性を見る） -->
 <nav class="tabs" id="tabs" aria-label="画面">
+  <div class="nav-g">全体</div>
+  <button data-tab="dash"><span class="no">◎</span><span class="lb">ダッシュボード</span><span class="st"></span></button>
   <div class="nav-g">準備</div>
   <button data-tab="data"><span class="no">1</span><span class="lb">児童データ</span><span class="st" id="st-data"></span></button>
   <button data-tab="matrix"><span class="no">2</span><span class="lb">園別一括入力</span><span class="st" id="st-matrix"></span></button>
@@ -326,7 +349,7 @@ table.mx{min-width:100%}
 <script>
 'use strict';
 /* =====================================================================
-   学級編制アプリ  ver.1.12
+   学級編制アプリ  ver.1.13
    ・データは JSON ファイルで保存（ブラウザ内には保存しない）
    ・判定ルール（聞き取りシートの判定欄は v1.6 でなくした。判定はアプリだけで行う）
      配慮レベル  ：A行動・発達(8)＋B生活面(5)＋Cトラブル傾向 の ◎の数
@@ -336,7 +359,7 @@ table.mx{min-width:100%}
    ・「離したほうがよい子」は絶対条件、「仲の良い子」はできれば同じ学級
    ===================================================================== */
 
-const APP_VERSION = '1.12';
+const APP_VERSION = '1.13';
 const APP_UPDATED = '2026-12-15';
 const MARKS = ['', 'なし', '○', '◎'];
 const MARK_CLASS = {'':'blank','なし':'none','○':'sgl','◎':'dbl'};
@@ -1389,7 +1412,7 @@ function currentStats(){
 function render(){
   document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on', b.dataset.tab===tab));
   const v=$('#view'); v.onclick=null; v.onchange=null;
-  ({data:renderData, matrix:renderMatrix, form:renderForm, print:renderPrint, settings:renderSettings, help:renderHelp})[tab](v);
+  ({dash:renderDash, data:renderData, matrix:renderMatrix, form:renderForm, print:renderPrint, settings:renderSettings, help:renderHelp})[tab](v);
   updateFileInfo();
 }
 function lvBadge(s, withAuto){
@@ -1401,6 +1424,66 @@ function parBadge(s, withAuto){
   return `<span class="badge lv${p} ${s.parOverride?'ov':''}" title="${s.parOverride?'確定値（自動判定：'+a+'）':'自動判定'}">${p}</span>` + (withAuto && s.parOverride ? ` <span class="muted">(自動${a})</span>`:'');
 }
 function enList(){ return [...new Set(S.students.map(s=>s.en).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'ja')); }
+
+/* ---------- ◎ ダッシュボード（v1.13 段階3） ----------
+   ・新しい集計はしない：①の注意・②の未記入（blankCount）・③のバランス表（currentStats）と同じ数え方
+   ・入力欄は置かない。行や手順を押すと、その画面へ移る
+   ・載せる枠：作業の流れ／園ごとの入力状況／組ごとのバランス */
+function renderDash(v){
+  const n=S.students.length;
+  const reg=S.students.filter(s=>s.dest==='通常学級');
+  let c=null; try{ c=currentStats(); }catch(e){}
+  const assigned=c? c.m.n-c.unassigned.length : 0;
+  const unm=S.students.reduce((a,s)=>a+s.unmatched.friends.length+s.unmatched.apart.length,0);
+  const blanks=reg.reduce((a,s)=>a+blankCount(s),0);
+  const blankKids=reg.filter(s=>blankCount(s)).length;
+  // 作業の流れ（lv：ok 済／r 直す／y 確かめる／b 次の一歩／'' まだ）
+  const steps=[
+    {t:'取り込む', go:'data', lv:n?'ok':'b', d:n?`児童 ${n}名（通常学級 ${reg.length}名）`:'Excel か保存したデータから'},
+    {t:'聞き取りの入力', go:'matrix', lv:!n?'':(blanks?'y':'ok'), d:!n?'—':(blanks?`未記入 ${blankKids}名・${blanks}項目`:'未記入なし')},
+    {t:'名前の照合', go:'data', lv:!n?'':(unm?'r':'ok'), d:!n?'—':(unm?`照合できない名前 ${unm}件`:'すべて照合済み')},
+    {t:'編制する', go:'form', lv:!c||!c.m.n?'':(c.viol.length?'r':(!assigned?'b':(c.unassigned.length?'y':'ok'))),
+      d:!c||!c.m.n?'—':(c.viol.length?`「離す」の未達成 ${c.viol.length}件`:(!assigned?'自動編制がまだ':(c.unassigned.length?`組に入っていない ${c.unassigned.length}名`:`${c.m.K}学級に編制済み`)))},
+    {t:'印刷する', go:'print', lv:'', d:'名簿・カルテ・単票など'},
+    {t:'保存する', go:null, lv:!n?'':(dirty?'p':'ok'), d:!n?'—':(dirty?'保存していない変更あり（押すと保存）':'保存済み')},
+  ];
+  const mk={ok:'✓',r:'▲',y:'△',b:'→',p:'●','':'・'};
+  // 園ごとの入力状況
+  const ens=enList(); if(S.students.some(s=>!s.en)) ens.push('');
+  const enRows=ens.map(en=>{
+    const L=S.students.filter(s=>(s.en||'')===en), R=L.filter(s=>s.dest==='通常学級');
+    const bk=R.filter(s=>blankCount(s)).length, bi=R.reduce((a,s)=>a+blankCount(s),0);
+    const u=L.reduce((a,s)=>a+s.unmatched.friends.length+s.unmatched.apart.length,0);
+    return {en, n:L.length, m:L.filter(s=>s.sex==='男').length, f:L.filter(s=>s.sex==='女').length, sp:L.length-R.length,
+      lv3:R.filter(s=>level(s)===3).length, lv2:R.filter(s=>level(s)===2).length, par3:R.filter(s=>parLv(s)===3).length, bk, bi, u};
+  });
+  v.innerHTML=`<div class="dash">
+    <div class="panel full"><h2>作業の流れ</h2>
+      <div class="flow">${steps.map((st,i)=>`<button class="flow-step ${st.lv}" data-flow="${i}"><span class="fs-h"><span class="fs-mk">${mk[st.lv]}</span>${i+1} ${esc(st.t)}</span><span class="fs-d">${esc(st.d)}</span></button>`).join('')}</div>
+    </div>
+    <div class="panel"><h2>園ごとの入力状況</h2>
+      ${n?`<table class="grid"><tr><th>園</th><th class="c">人数</th><th class="c">男・女</th><th class="c">特支等</th><th class="c">配慮3・2</th><th class="c">保護者3</th><th class="c">状態</th></tr>
+      ${enRows.map(r=>`<tr class="go" data-dash-en="${esc(r.en||'*')}" title="②園別一括入力でこの園を開く"><td>${esc(r.en||'（園が未入力）')}</td><td class="c">${r.n}</td><td class="c">${r.m}・${r.f}</td><td class="c">${r.sp||''}</td><td class="c">${r.lv3}・${r.lv2}</td><td class="c">${r.par3||''}</td>
+        ${r.u?`<td class="st-r">▲ 照合できない名前 ${r.u}</td>`:r.bk?`<td class="st-y">△ 未記入 ${r.bk}名・${r.bi}項目</td>`:'<td class="st-ok">✓ 入力済み</td>'}</tr>`).join('')}
+      </table><p class="muted">行を押すと、② 園別一括入力でその園を開きます。配慮・保護者の人数は通常学級の児童だけ数えます。</p>`
+      :'<p class="muted">児童データがまだありません。</p>'}
+    </div>
+    <div class="panel"><h2>組ごとのバランス</h2>
+      ${c&&assigned?`<table class="grid"><tr><th>項目</th>${c.rows[0].vals.map((_,k)=>`<th class="c">${k+1}組</th>`).join('')}<th class="c">差</th><th class="c">判定</th></tr>
+      ${c.rows.map(r=>`<tr class="go" data-tab-go="form"><td>${esc(r.l)}</td>${r.vals.map(x=>`<td class="c">${x}</td>`).join('')}<td class="c">${r.diff}</td>${r.ok?'<td class="st-ok c">○</td>':'<td class="st-y c">要確認</td>'}</tr>`).join('')}
+      <tr class="go" data-tab-go="form"><td>「離す」の未達成</td><td colspan="${c.rows[0].vals.length+1}" class="c">${c.viol.length}件</td>${c.viol.length?'<td class="st-r c">▲</td>':'<td class="st-ok c">○</td>'}</tr>
+      <tr class="go" data-tab-go="form"><td>「仲の良い子」が別の学級</td><td colspan="${c.rows[0].vals.length+1}" class="c">${c.split.length}組</td>${c.split.length?'<td class="st-y c">△</td>':'<td class="st-ok c">○</td>'}</tr>
+      </table><p class="muted">③ 編制・調整のバランス表と同じものです。行を押すと③へ移ります。</p>`
+      :`<p class="muted">${c&&c.m.n?'まだ編制していません。③ 編制・調整で「自動編制（最初から）」を押すと、ここに組ごとの人数やレベルの合計が出ます。':'編制の対象の児童がいません。'}</p>`}
+    </div>
+  </div>`;
+  v.onclick=e=>{
+    const f=e.target.closest('[data-flow]');
+    if(f){ const st=steps[Number(f.dataset.flow)]; if(st.go){ tab=st.go; render(); window.scrollTo(0,0); } else if(n) $('#btnSave').click(); return; }
+    const r=e.target.closest('[data-dash-en]'); if(r){ mxEn=r.dataset.dashEn; tab='matrix'; render(); window.scrollTo(0,0); return; }
+    const g=e.target.closest('[data-tab-go]'); if(g){ tab=g.dataset.tabGo; render(); window.scrollTo(0,0); }
+  };
+}
 
 /* ---------- ① 児童データ ---------- */
 function renderData(v){
@@ -1919,6 +2002,7 @@ function renderHelp(v){
   v.innerHTML=`<div class="panel" style="max-width:900px;line-height:1.8">
   <h2>使い方</h2>
   <p class="muted" style="margin:0 0 6px">画面は左の目次で切り替えます（幅の狭い画面では上のタブ）。目次の右の ✓ は済んだ画面（②未記入なし・③全員が組に入っている）、▲ は直すことがある画面です。「«」で目次を細くできます。保存していない変更があると、右上の保存ボタンが紫になり「● 未保存」と出ます。</p>
+  <p class="muted" style="margin:0 0 6px">目次の一番上の「◎ ダッシュボード」では、作業の流れ・園ごとの入力状況・組ごとのバランスをまとめて見られます（行や手順を押すとその画面へ移ります）。</p>
   <p class="muted" style="margin:0 0 6px">画面の上の「次にやること」の帯には、残っていることを札で出します（押すとその画面へ移ります）。赤▲＝直さないと編制が正しくならない、黄△＝確かめたい、紫●＝未保存（押すと保存）、青→＝次の一歩、緑✓＝編制が済んだ。</p>
   <ol>
     <li><b>データを用意する</b>：「④ 出力・印刷」の「入力用Excel（原版）」で空のExcelを出力し、聞き取り内容を1人1行で入力して「Excelから取込」で読み込みます。①児童データの「＋児童を追加」から直接入力することもできます。</li>
