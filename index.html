@@ -256,6 +256,25 @@ table.mx{min-width:100%}
   .top .file{display:none}
 }
 @media print{ .shell{display:block} }
+/* =====================================================================
+   v1.12 「次にやること」の帯（段階2）：ほかの校務アプリと同じ色の札
+   赤▲＝直さないと編制が正しくならない／黄△＝確かめたい／紫●＝未保存／青→＝次の一歩／緑✓＝済んだ
+   帯は固定しない（上の帯と目次がすでに固定なので）
+   ===================================================================== */
+.mainwrap{flex:1;min-width:0}
+.mainwrap main{padding-top:12px}
+.todobar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:14px 18px 0;padding:8px 10px;background:#fff;border:1px solid var(--line);border-radius:10px}
+.todobar[hidden]{display:none}
+.todobar .td-h{font-size:12px;font-weight:700;color:var(--sub);margin-right:4px;white-space:nowrap}
+.td-item{display:inline-flex;align-items:center;gap:5px;border:1px solid;border-radius:16px;padding:3px 11px;font-size:13px;line-height:1.4;background:#fff;text-align:left}
+.td-item .mk{font-weight:700}
+.td-item.r{background:var(--ng-weak);border-color:#e9b8b3;color:#8f1f18}
+.td-item.y{background:var(--warn-weak);border-color:#ecd3a0;color:#7a4d00}
+.td-item.p{background:#f3ecfb;border-color:#d4c1ee;color:var(--chg)}
+.td-item.b{background:var(--accent-weak);border-color:#b9d3e8;color:var(--accent)}
+.td-item.g{background:var(--ok-weak);border-color:#b9dfc4;color:var(--ok)}
+.td-item:hover{filter:brightness(.96)}
+@media (max-width:760px){ .todobar{margin:10px 10px 0} }
 </style>
 </head>
 <body>
@@ -294,7 +313,11 @@ table.mx{min-width:100%}
   <button data-tab="help"><span class="no">？</span><span class="lb">使い方</span><span class="st"></span></button>
   <button class="nav-fold" id="navFold" title="目次を細くする／広げる"><span class="no">«</span><span class="lb">目次を細くする</span></button>
 </nav>
-<main id="view"></main>
+<div class="mainwrap">
+  <!-- v1.12：「次にやること」の帯（renderTodo が描く。何もないときは空） -->
+  <div id="todoBar" class="todobar" hidden></div>
+  <main id="view"></main>
+</div>
 </div>
 <dialog id="dlg"></dialog>
 <div id="printArea"></div>
@@ -303,7 +326,7 @@ table.mx{min-width:100%}
 <script>
 'use strict';
 /* =====================================================================
-   学級編制アプリ  ver.1.11
+   学級編制アプリ  ver.1.12
    ・データは JSON ファイルで保存（ブラウザ内には保存しない）
    ・判定ルール（聞き取りシートの判定欄は v1.6 でなくした。判定はアプリだけで行う）
      配慮レベル  ：A行動・発達(8)＋B生活面(5)＋Cトラブル傾向 の ◎の数
@@ -313,7 +336,7 @@ table.mx{min-width:100%}
    ・「離したほうがよい子」は絶対条件、「仲の良い子」はできれば同じ学級
    ===================================================================== */
 
-const APP_VERSION = '1.11';
+const APP_VERSION = '1.12';
 const APP_UPDATED = '2026-12-15';
 const MARKS = ['', 'なし', '○', '◎'];
 const MARK_CLASS = {'':'blank','なし':'none','○':'sgl','◎':'dbl'};
@@ -415,6 +438,7 @@ function updateFileInfo(){
   const sb=$('#btnSave'); sb.classList.toggle('is-dirty', dirty);
   sb.title = (dirty?'保存していない変更があります。':'') + '開いているファイルに上書き保存（Ctrl＋S）。初めての保存では保存場所を選びます';
   updateNavStatus();
+  renderTodo();
 }
 /* v1.11：左の目次の右はしの印（済んだ画面は ✓、直すことがあれば ▲）
    ① 児童データ：人数（照合できない名前・IDの重複があれば ▲）
@@ -1895,6 +1919,7 @@ function renderHelp(v){
   v.innerHTML=`<div class="panel" style="max-width:900px;line-height:1.8">
   <h2>使い方</h2>
   <p class="muted" style="margin:0 0 6px">画面は左の目次で切り替えます（幅の狭い画面では上のタブ）。目次の右の ✓ は済んだ画面（②未記入なし・③全員が組に入っている）、▲ は直すことがある画面です。「«」で目次を細くできます。保存していない変更があると、右上の保存ボタンが紫になり「● 未保存」と出ます。</p>
+  <p class="muted" style="margin:0 0 6px">画面の上の「次にやること」の帯には、残っていることを札で出します（押すとその画面へ移ります）。赤▲＝直さないと編制が正しくならない、黄△＝確かめたい、紫●＝未保存（押すと保存）、青→＝次の一歩、緑✓＝編制が済んだ。</p>
   <ol>
     <li><b>データを用意する</b>：「④ 出力・印刷」の「入力用Excel（原版）」で空のExcelを出力し、聞き取り内容を1人1行で入力して「Excelから取込」で読み込みます。①児童データの「＋児童を追加」から直接入力することもできます。</li>
     <li><b>聞き取り内容を入力する</b>：聞き取りシート1枚（1園）分は「② 園別一括入力」で、マスをクリックして ◎／○／なし を入れるのが速いです。具体的な様子や「仲の良い子」「離したほうがよい子」は、氏名をクリックして詳細画面で入力します（相手は名簿から選びます）。</li>
@@ -2098,6 +2123,73 @@ $('#fileJson').onchange=async e=>{
   catch(err){ alert('読み込みに失敗しました：\n'+err.message); }
 };
 { const vb=$('#verBadge'); vb.textContent='ver.'+APP_VERSION; vb.title='学級編制アプリ ver.'+APP_VERSION+'（'+APP_UPDATED+' 更新）'; }
+/* =====================================================================
+   v1.12 「次にやること」の帯（段階2）
+   ・calcTodo() が札の一覧を返す。札は {lv, mark, text, go}
+       lv：'r'赤（直さないと編制が正しくならない）／'y'黄（確かめたい）／'p'紫（未保存）／'b'青（次の一歩）／'g'緑（済んだ）
+       go：押したときの動き（{tab, en} でその画面へ移る、または関数）
+   ・赤・黄がないときだけ、青（次の一歩）か緑（済んだ）を出す
+   ・数え方は①児童データの注意・③のバランス表（currentStats）と同じ
+   ===================================================================== */
+function calcTodo(){
+  const T=[];
+  const add=(lv,text,go)=>T.push({lv, mark:{r:'▲',y:'△',p:'●',b:'→',g:'✓'}[lv], text, go});
+  const list3=(arr)=>arr.slice(0,3).join('、')+(arr.length>3?` ほか${arr.length-3}`:'');
+  const n=S.students.length;
+  if(!n){ add('b','Excel（引継ぎシート）から取り込むか、保存したデータを開く', ()=>startImport()); return T; }
+  // ① 児童データ
+  const unm=S.students.reduce((a,s)=>a+s.unmatched.friends.length+s.unmatched.apart.length,0);
+  if(unm) add('r',`照合できなかった名前 ${unm}件`,{tab:'data'});
+  const ids=new Map(); S.students.forEach(s=>ids.set(s.id,(ids.get(s.id)||0)+1));
+  const dup=[...ids].filter(([,c])=>c>1).map(([id])=>id);
+  if(dup.length) add('r',`IDの重複：${list3(dup)}`,{tab:'data'});
+  const noSex=S.students.filter(s=>s.sex!=='男'&&s.sex!=='女');
+  if(noSex.length) add('y',`性別が未入力 ${noSex.length}名（${list3(noSex.map(dispName))}）`,{tab:'data'});
+  const noDob=S.students.filter(s=>!s.dob);
+  if(noDob.length) add('y',`生年月日が未入力 ${noDob.length}名`,{tab:'data'});
+  // ② 聞き取りの未記入（通常学級の児童。園ごと）
+  const reg=S.students.filter(s=>s.dest==='通常学級');
+  const byEn=new Map(); reg.forEach(s=>{ const b=blankCount(s); if(b) byEn.set(s.en||'（園なし）',(byEn.get(s.en||'（園なし）')||0)+b); });
+  if(byEn.size){
+    const ens=[...byEn.keys()];
+    add('y',`未記入がある園 ${ens.length}園（${list3(ens)}）`,{tab:'matrix', en:ens[0]==='（園なし）'?'*':ens[0]});
+  }
+  // ③ 編制
+  let c=null; try{ c=currentStats(); }catch(e){}
+  const assigned = c ? c.m.n - c.unassigned.length : 0;
+  if(c && c.viol.length) add('r',`「離す」の未達成 ${c.viol.length}件（${list3(c.viol.map(([a,b])=>dispName(a)+'と'+dispName(b)))}）`,{tab:'form'});
+  if(c && assigned && c.unassigned.length) add('y',`組に入っていない児童 ${c.unassigned.length}名`,{tab:'form'});
+  if(c && assigned){
+    const over=c.rows.filter(r=>!r.ok).map(r=>r.l.trim());
+    if(over.length) add('y',`許容差をこえた項目 ${over.length}（${list3(over)}）`,{tab:'form'});
+    if(c.split.length) add('y',`「仲の良い子」が別の学級 ${c.split.length}組`,{tab:'form'});
+  }
+  // 保存
+  if(dirty) add('p','保存していない変更があります（押すと保存）', ()=>$('#btnSave').click());
+  // 赤・黄がないときだけ、次の一歩
+  if(!T.some(t=>t.lv==='r'||t.lv==='y')){
+    if(!c || !c.m.n) add('b','③ 編制・調整の対象の児童がいません（就学先を確かめる）',{tab:'data'});
+    else if(!assigned) add('b','③ 編制・調整で「自動編制（最初から）」を押す',{tab:'form'});
+    else add('g','編制できました。④ 出力・印刷で名簿を印刷できます',{tab:'print'});
+  }
+  return T;
+}
+let _todoItems=[];
+function renderTodo(){
+  const bar=$('#todoBar'); if(!bar) return;
+  try{ _todoItems=calcTodo(); }catch(e){ _todoItems=[]; }
+  if(!_todoItems.length){ bar.hidden=true; bar.innerHTML=''; return; }
+  bar.hidden=false;
+  bar.innerHTML='<span class="td-h">次にやること</span>'+_todoItems.map((t,i)=>
+    `<button class="td-item ${t.lv}" data-todo="${i}" title="${t.lv==='p'?'押すと保存します':'押すとその画面へ移ります'}"><span class="mk">${t.mark}</span>${esc(t.text)}</button>`).join('');
+}
+$('#todoBar').addEventListener('click',e=>{
+  const b=e.target.closest('[data-todo]'); if(!b) return;
+  const t=_todoItems[Number(b.dataset.todo)]; if(!t) return;
+  if(typeof t.go==='function'){ t.go(); return; }
+  if(t.go.en) mxEn=t.go.en;
+  tab=t.go.tab; render(); window.scrollTo(0,0);
+});
 /* v1.11：上の帯の高さを測って --tbh に入れる（目次・表の見出しの固定位置に使う） */
 function syncTopBarHeight(){ document.documentElement.style.setProperty('--tbh', $('#topBar').offsetHeight+'px'); }
 window.addEventListener('resize', syncTopBarHeight);
