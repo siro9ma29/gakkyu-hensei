@@ -385,6 +385,23 @@ main button:not(.primary):not(.danger).b-out,main button:not(.primary):not(.dang
 .undobar button{white-space:nowrap;font-weight:700;color:var(--accent)}
 .td-undo{margin-left:auto;border-radius:16px;padding:3px 12px;font-size:13px;max-width:360px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media print{ .undobar,.todobar{display:none!important} }
+/* v1.20：②のキーボード入力・手順をたたむ／③の解除のボタンを離す／①の確認の表／児童の一覧表 */
+td.mk{scroll-margin:62px 8px 8px 160px}
+table.mx td.mk:focus{outline:3px solid var(--accent);outline-offset:-3px}
+.keys{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:var(--sub);align-items:center}
+kbd{display:inline-block;min-width:20px;text-align:center;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;background:#fff;color:var(--ink);padding:0 5px;font:inherit;font-size:12px}
+details.hs>summary{cursor:pointer;font-weight:700;font-size:15px}
+details.hs>summary .muted{font-weight:400;margin-left:8px}
+details.hs[open]>summary{margin-bottom:12px}
+.release{margin-left:auto;display:flex;align-items:center;gap:8px;padding-left:16px;border-left:1px solid var(--line)}
+.chk{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:4px 10px;align-items:center;padding:9px 4px;border-top:1px solid var(--line2)}
+.chk:first-of-type{border-top:none}
+.chk .m{font-weight:700;text-align:center} .chk .m.ok{color:var(--ok)} .chk .m.y{color:var(--warn)} .chk .m.r{color:var(--ng)}
+.chk .full{grid-column:1/-1}
+.kview{display:flex;gap:0;border:1px solid var(--line);border-radius:6px;overflow:hidden;flex:none}
+.kview button{flex:1;border:none;border-radius:0;padding:5px 12px;white-space:nowrap}
+.kview button.on{background:var(--accent-weak);color:var(--accent);font-weight:700}
+.kid-tools input[type=text]{width:190px}
 details.prep>summary{cursor:pointer;font-weight:700}
 details.prep>div{margin-top:10px}
 </style>
@@ -438,7 +455,7 @@ details.prep>div{margin-top:10px}
 <script>
 'use strict';
 /* =====================================================================
-   学級編制アプリ  ver.1.19
+   学級編制アプリ  ver.1.20
    ・データは JSON ファイルで保存（ブラウザ内には保存しない）
    ・判定ルール（聞き取りシートの判定欄は v1.6 でなくした。判定はアプリだけで行う）
      配慮レベル  ：A行動・発達(8)＋B生活面(5)＋Cトラブル傾向 の ◎の数
@@ -448,7 +465,7 @@ details.prep>div{margin-top:10px}
    ・「離したほうがよい子」は絶対条件、「仲の良い子」はできれば同じ学級
    ===================================================================== */
 
-const APP_VERSION = '1.19';
+const APP_VERSION = '1.20';
 const APP_UPDATED = '2026-12-25';
 const MARKS = ['', 'なし', '○', '◎'];
 const MARK_CLASS = {'':'blank','なし':'none','○':'sgl','◎':'dbl'};
@@ -528,7 +545,6 @@ let fileHandle = null;   // v1.9：開いた／保存したJSONファイル（�
 let dirty = false;
 let tab = 'dash';           // v1.15：起動したときはダッシュボード（作業の流れ）から
 let selId = null;          // 編制ボードで選択中
-let dataFilter = {en:'', q:'', dest:''};
 let mxEn = '';
 let printOpt = {kind:'roster', scope:'all', showLv:false};
 
@@ -1624,7 +1640,7 @@ function renderDash(v){
   const steps=[
     {tab:'data', lv:!n?'b':(unm?'r':'ok'), d:!n?'まだ取り込んでいません':(unm?`児童 ${n}名。照合できない名前が ${unm}件`:`児童 ${n}名（通常学級 ${reg.length}名）`),
       b:!n ? B('b-out','data-act="template"','入力用Excelを出力')+'<span class="then">名簿を貼り付けて →</span>'+B('b-in primary','data-act="importXlsx"','名簿を取り込む（Excel）')+B('','data-act="openJson"','保存したデータを開く')
-           : (unm?B('primary','data-tab="data"',`照合できない名前を直す（${unm}件）`):B('','data-tab="data"','名簿を見る'))+B('b-in','data-act="importXlsx"','名簿を取り込み直す（Excel）')},
+           : (unm?B('primary','data-tab="data"',`照合できない名前を直す（${unm}件）`):B('','data-kids-table=""','名簿を見る'))+B('b-in','data-act="importXlsx"','名簿を取り込み直す（Excel）')},
     {tab:'matrix', lv:!n?'':(blanks?'y':'ok'), d:!n?'① のあとに進めます':(blanks?`未記入 ${blankKids}名・${blanks}項目`:'未記入なし'),
       b:!n ? '' : B('b-out'+(blanks?' primary':''),`data-act="hsOutAll" ${ensN?'':'disabled'}`,`聞き取りシートを出力（全${ensN}園・ZIP）`)+'<span class="then">園で聞き取って記入 →</span>'
         +B('b-in','data-act="hsIn"','記入したシートを取り込む')+B('','data-tab="kids"','児童を選んで入力する')+B('','data-tab="matrix"','表でまとめて入力する')},
@@ -1691,74 +1707,36 @@ function renderData(v){
       <div class="row"><button data-act="openJson">保存したデータ（JSON）を開く</button><button data-act="add">1人ずつ入力する</button></div></div>`;
     return;
   }
-  const ens=enList();
-  const issues=[];
-  const ids=new Map(); S.students.forEach(s=>ids.set(s.id,(ids.get(s.id)||0)+1));
-  const dup=[...ids].filter(([,n])=>n>1).map(([id])=>id);
-  if(dup.length) issues.push(`IDの重複：${dup.map(esc).join('、')}`);
-  const noSex=S.students.filter(s=>s.sex!=='男'&&s.sex!=='女'); if(noSex.length) issues.push(`性別が未入力：${noSex.map(kidLink).join('、')}`);
-  const noDob=S.students.filter(s=>!s.dob); if(noDob.length) issues.push(`生年月日が未入力または読み取れない：${noDob.map(kidLink).join('、')}`);
+  // v1.20：①は取り込みと、取り込んだ名簿の確認だけ。児童の一覧表は「児童の情報」にある
+  const n=S.students.length, reg=S.students.filter(s=>isReg(s)).length;
+  const dup=dupIds(), base=S.students.filter(noBase);
   const unm=S.students.filter(s=>s.unmatched.friends.length||s.unmatched.apart.length);
-  const blanks=S.students.reduce((a,s)=>a+blankCount(s),0);
-
-  let list=S.students.slice().sort(cmpId);
-  if(dataFilter.en) list=list.filter(s=>s.en===dataFilter.en);
-  if(dataFilter.dest==='reg') list=list.filter(s=>isReg(s));
-  if(dataFilter.dest==='sp') list=list.filter(s=>!isReg(s));
-  if(dataFilter.q){ const q=normName(dataFilter.q); list=list.filter(s=>normName(s.name).includes(q)||normName(s.kana).includes(q)); }
-
-  const cnt=(f)=>S.students.filter(s=>isReg(s)&&f(s)).length;
-  v.innerHTML=`
-  ${unm.length?`<div class="alert warn"><b>照合できなかった名前が ${unm.reduce((a,s)=>a+s.unmatched.friends.length+s.unmatched.apart.length,0)} 件あります。</b>
-    「仲の良い子」「離したほうがよい子」に書かれていた名前のうち、名簿の児童と特定できなかったものです。下の表で相手を選んでください。
-    <table class="grid" style="margin-top:8px">
+  const unmN=unm.reduce((a,s)=>a+s.unmatched.friends.length+s.unmatched.apart.length,0);
+  const chk=(lv,text,btn)=>`<div class="chk"><span class="m ${lv}">${{ok:'✓',y:'△',r:'▲'}[lv]}</span><span>${text}</span><span>${btn||''}</span></div>`;
+  v.innerHTML=`<div class="panel"><h2>名簿</h2>
+    <p style="margin:0 0 10px"><b>${n}名</b> を取り込んでいます（通常学級 ${reg}名${n-reg?`・特別支援等 ${n-reg}名`:''}）。</p>
+    <div class="row"><button class="primary" data-kids-table="">名簿を見る・直す（一覧表）</button>
+      <button data-act="importXlsx" class="b-in" title="入力用Excel（引継ぎシート）を読み込む。IDで照らし合わせるか、入れ替えるかを選べます">名簿を取り込み直す（Excel）</button>
+      <button data-act="template" class="b-out">入力用Excelを出力</button>
+      <button data-act="add">＋ 児童を追加</button></div></div>
+  <div class="panel"><h2>取り込んだ名簿の確認</h2>
+    ${dup.length?chk('r',`<b>IDの重複 ${dup.length}件</b>（${dup.slice(0,5).map(esc).join('、')}${dup.length>5?' ほか':''}）。別のIDに直してください。`,'<button data-kids-only="dup">直す</button>'):chk('ok','IDの重複はありません')}
+    ${base.length?chk('y',`<b>性別・生年月日が未入力 ${base.length}名</b>`,'<button data-kids-only="base">直す</button>'):chk('ok','性別・生年月日はすべて入っています')}
+    ${unmN?chk('r',`<b>照合できなかった名前 ${unmN}件</b>。「仲の良い子」「離したほうがよい子」に書かれていた名前のうち、名簿の児童と特定できなかったものです。相手を選んでください。`):chk('ok','照合できなかった名前はありません')}
+    ${unmN?`<div class="data-wrap"><table class="grid">
       <tr><th>児童</th><th>種別</th><th>書かれていた名前</th><th>相手を選ぶ</th><th></th></tr>
       ${unm.flatMap(s=>[...s.unmatched.friends.map((t,ix)=>['friends',t,ix]),...s.unmatched.apart.map((t,ix)=>['apart',t,ix])].map(([k,t,ix])=>{
         const {cands}=findByName(t,s.id);
         const opts=(cands.length?cands:S.students.filter(x=>x.id!==s.id).sort(cmpKana));
-        return `<tr><td>${esc(dispName(s))}</td><td>${k==='friends'?'仲の良い子':'<b style="color:var(--ng)">離す</b>'}</td><td>${esc(t)}</td>
+        return `<tr><td>${kidLink(s)}</td><td>${k==='friends'?'仲の良い子':'<b style="color:var(--ng)">離す</b>'}</td><td>${esc(t)}</td>
           <td><select data-unm-sel="${esc(s.id)}|${k}|${ix}"><option value="">― 選んでください ―</option>${opts.map(o=>`<option value="${esc(o.id)}">${esc(o.name)}（${esc(o.kana)}・${esc(o.en)}）</option>`).join('')}</select></td>
           <td><button class="small" data-unm-ok="${esc(s.id)}|${k}|${ix}">決定</button> <button class="small danger" data-unm-del="${esc(s.id)}|${k}|${ix}">破棄</button></td></tr>`;}).join(''))}
     </table></div>`:''}
-  ${issues.length?`<div class="alert ng">${issues.map(x=>'<div>'+x+'</div>').join('')}</div>`:''}
-  <div class="panel">
-    <div class="row" style="justify-content:space-between">
-      <div class="row">
-        <b>${S.students.length}名</b>
-        <span class="muted">（通常学級 ${cnt(()=>true)}名：配慮レベル3 ${cnt(s=>level(s)===3)}／2 ${cnt(s=>level(s)===2)}　保護者対応3 ${cnt(s=>parLv(s)===3)}／2 ${cnt(s=>parLv(s)===2)}）</span>
-      </div>
-      <div class="row">
-        <select id="fEn"><option value="">すべての園</option>${ens.map(e=>`<option ${e===dataFilter.en?'selected':''}>${esc(e)}</option>`).join('')}</select>
-        <select id="fDest"><option value="">就学先：すべて</option><option value="reg" ${dataFilter.dest==='reg'?'selected':''}>通常学級（通級を含む）</option><option value="sp" ${dataFilter.dest==='sp'?'selected':''}>特別支援・対象外のみ</option></select>
-        <input type="text" id="fQ" placeholder="氏名・かなで検索" value="${esc(dataFilter.q)}" style="width:160px">
-        <button data-act="add">＋ 児童を追加</button>
-        <button data-act="importXlsx" class="b-in" title="入力用Excel（引継ぎシート）を読み込む。IDで照らし合わせるか、入れ替えるかを選べます">名簿を取り込み直す（Excel）</button>
-      </div>
-    </div>
-    ${blanks?`<div class="alert info" style="margin-top:10px">未記入（「なし」とも記録されていない）の項目が全体で ${blanks} 件あります。聞き取りで「該当なし」と確認済みなら、
-      <button class="small" data-act="fillNone">${dataFilter.en?esc(dataFilter.en)+'の':'表示中の'}未記入をすべて「なし」にする</button></div>`:''}
-    <div class="data-wrap" style="margin-top:10px">
-    <table class="grid">
-      <tr><th class="c">ID</th><th>氏名</th><th>ふりがな</th><th class="c">性別</th><th>生年月日</th><th>所属園</th><th>就学先</th>
-        <th class="c">配慮</th><th class="c">保護者</th><th class="c">◎</th><th class="c">○</th><th class="c">リーダー</th><th>一緒／離す</th><th class="c">未記入</th><th class="c">組</th></tr>
-      ${list.map(s=>{
-        const dbl=LV_KEYS.filter(k=>s.marks[k]==='◎').length, sgl=LV_KEYS.filter(k=>s.marks[k]==='○').length, bl=blankCount(s);
-        return `<tr class="clickable" data-edit="${esc(s.id)}">
-          <td class="c" style="white-space:nowrap">${moveMark(s)}${esc(s.id)}</td><td><b>${esc(s.name)}</b>${s.special?' <span class="badge lv3" title="特に気をつけてほしい児童">特</span>':''}${s.agency?' <span class="badge lv1" title="支援機関の利用あり">機</span>':''}${s.kenshinOther?` <span class="tag ks" title="就学時健診の受診先：${esc(s.kenshinPlace||'（学校名未入力）')}">健診：他校</span>`:''}</td><td>${esc(s.kana)}</td>
-          <td class="c" style="color:${s.sex==='男'?'var(--male)':s.sex==='女'?'var(--female)':'var(--ng)'}">${esc(s.sex||'未')}</td>
-          <td>${s.dob?fmtDob(s.dob)+(isEarly(s)?' <span class="tag ea">早</span>':''):`<span style="color:var(--ng)">${esc(s.dobRaw||'未入力')}</span>`}</td>
-          <td>${esc(s.en)}</td><td>${s.dest==='通常学級'?'通常':isReg(s)?`<span class="badge">${esc(s.dest)}</span>`:`<span class="badge lv2">${esc(s.dest)}</span>`}</td>
-          <td class="c">${isReg(s)?lvBadge(s):'―'}</td><td class="c">${parBadge(s)}</td>
-          <td class="c">${dbl||''}</td><td class="c">${sgl||''}</td><td class="c">${isLeader(s)?s.marks.leader:''}</td>
-          <td>${s.friends.length?`<span class="tag" style="color:var(--ok)">一緒${s.friends.length}</span> `:''}${s.apart.length?`<span class="tag" style="color:var(--ng)">離す${s.apart.length}</span>`:''}</td>
-          <td class="c">${bl?`<span class="muted">${bl}</span>`:''}</td><td class="c">${s.cls||''}</td></tr>`;}).join('')}
-    </table></div>
-    <p class="muted">行を押すと「児童の情報」が開き、聞き取りシートと同じ並びで入力・修正できます。「配慮」「保護者」の点線枠は、自動判定を手で上書きした確定値です。</p>
   </div>`;
-  $('#fEn').onchange=e=>{dataFilter.en=e.target.value;render();};
-  $('#fDest').onchange=e=>{dataFilter.dest=e.target.value;render();};
-  $('#fQ').oninput=e=>{dataFilter.q=e.target.value; clearTimeout(renderData._t); renderData._t=setTimeout(()=>{render(); const q=$('#fQ'); q.focus(); q.setSelectionRange(q.value.length,q.value.length);},250);};
 }
+/* 名簿の確認で使う数え方（①・「次にやること」の帯・児童の情報のしぼり込みで同じものを使う） */
+function dupIds(){ const m=new Map(); S.students.forEach(s=>m.set(s.id,(m.get(s.id)||0)+1)); return [...m].filter(([,c])=>c>1).map(([id])=>id); }
+const noBase=s=>(s.sex!=='男'&&s.sex!=='女')||!s.dob;
 
 /* ---------- 児童の情報の部品（項目の行・関係の欄） ---------- */
 /* 項目ごとに選べる印（リーダー性は 未・なし・◎ だけ） */
@@ -1794,23 +1772,37 @@ function relListHtml(s, kind, word){
    左に児童の一覧（検索・しぼり込み）、右にその児童の入力欄。①②③で児童を押したときも、この画面を開く（openKid）
    ・一覧の並び（kidIds）は、しぼり込みを変えたときだけ作り直す（入力している途中で児童が動いたり消えたりしないように）
    ・文字の欄は、打つたびに児童データへ入れる（Ctrl＋S や児童の切り替えで、打ちかけの内容を落とさないように） */
-let kidSel=null, kidBack=null, kidIds=[];
-let kidF={q:'', en:'', blank:false, sort:'kana'};
+let kidSel=null, kidBack=null, kidIds=[], kidObjs=[];
+let kidView='one';   // one＝1人ずつ入力／table＝一覧表（v1.20：①にあった表をここに移した）。しぼり込み（kidF）は両方で共通
+const KID_F0={q:'', en:'', only:'', sort:'kana'};
+let kidF={...KID_F0};
+/* しぼり込みの種類 */
+const KID_ONLY=[['','すべての児童'],['blank','未記入がある'],['base','性別・生年月日が未入力'],['reg','通常学級（通級を含む）'],['sp','特別支援・対象外'],['dup','IDが重複している']];
+function kidOnlyTest(){
+  const d=new Set(kidF.only==='dup'?dupIds():[]);
+  return {blank:s=>isReg(s)&&blankCount(s)>0, base:noBase, reg:s=>isReg(s), sp:s=>!isReg(s), dup:s=>d.has(s.id)}[kidF.only] || (()=>true);
+}
+/* しぼり込みを指定して開く（①の確認・「次にやること」・ダッシュボードから） */
+function openKids(view, only){ kidF={...KID_F0, only:only||'', sort:view==='table'?'id':'kana'}; kidView=view; kidBack=null; kidSel=null; tab='kids'; render(); window.scrollTo(0,0); }
+const kidViewHtml=()=>`<div class="kview" role="group" aria-label="表示"><button type="button" data-kview="one" class="${kidView==='one'?'on':''}">1人ずつ</button><button type="button" data-kview="table" class="${kidView==='table'?'on':''}">一覧表</button></div>`;
+const kidEnSel=()=>`<select id="kEn" aria-label="園でしぼり込む"><option value="">すべての園</option>${enList().map(e=>`<option ${e===kidF.en?'selected':''}>${esc(e)}</option>`).join('')}</select>`;
+const kidOnlySel=()=>`<select id="kOnly" aria-label="しぼり込み">${KID_ONLY.map(([k,l])=>`<option value="${k}" ${k===kidF.only?'selected':''}>${l}</option>`).join('')}</select>`;
+const kidSortSel=()=>`<select id="kSort" aria-label="並び順"><option value="kana">かな順</option><option value="id" ${kidF.sort==='id'?'selected':''}>ID順</option></select>`;
 const kidLink=s=>`<a href="#" data-edit="${esc(s.id)}">${esc(dispName(s))}</a>`;
 const kidDobText=s=>s.dob?`（${fmtDob(s.dob)}${isEarly(s)?'・早生まれ':''}）`:'';
 /* どの画面からでも、その児童の入力欄を開く。元の画面のしぼり込みを引き継ぎ、「戻る」で元の位置に戻れる */
 function openKid(id){
-  if(tab==='data') kidF={q:dataFilter.q, en:dataFilter.en, blank:false, sort:'id'};
-  else if(tab==='matrix') kidF={q:'', en:mxEn==='*'?'':mxEn, blank:false, sort:'kana'};
-  else kidF={q:'', en:'', blank:false, sort:'kana'};
-  if(tab!=='kids') kidBack={tab, y:window.scrollY, t:(STAGES[tab]||{}).t||'前の画面'};
+  if(tab==='matrix') kidF={...KID_F0, en:mxEn==='*'?'':mxEn};
+  else if(tab!=='kids') kidF={...KID_F0};
+  if(tab!=='kids'||kidView==='table') kidBack={tab, y:window.scrollY, t:tab==='kids'?'一覧表':(STAGES[tab]||{}).t||'前の画面'};
+  kidView='one';
   kidSel=String(id); tab='kids'; render(); window.scrollTo(0,0);
 }
 function kidListMake(){
-  const q=normName(kidF.q);
-  kidIds=S.students.filter(s=>(!kidF.en||s.en===kidF.en) && (!kidF.blank||(isReg(s)&&blankCount(s)))
-      && (!q||normName(s.name).includes(q)||normName(s.kana).includes(q)))
-    .sort(kidF.sort==='id'?cmpId:cmpKana).map(s=>s.id);
+  const q=normName(kidF.q), only=kidOnlyTest();
+  kidObjs=S.students.filter(s=>(!kidF.en||s.en===kidF.en) && only(s) && (!q||normName(s.name).includes(q)||normName(s.kana).includes(q)))
+    .sort(kidF.sort==='id'?cmpId:cmpKana);
+  kidIds=kidObjs.map(s=>s.id);
 }
 function kidRowInner(s){
   const b=blankCount(s);
@@ -1818,7 +1810,7 @@ function kidRowInner(s){
     + (!isReg(s)?'<span class="bk n">特支等</span>':b?`<span class="bk y">未記入 ${b}</span>`:'<span class="bk ok">✓</span>');
 }
 function kidRowsHtml(){
-  return kidIds.map(id=>`<button type="button" class="kid-row ${id===kidSel?'on':''}" data-kid="${esc(id)}">${kidRowInner(byId(id))}</button>`).join('')
+  return kidObjs.map(s=>`<button type="button" class="kid-row ${s.id===kidSel?'on':''}" data-kid="${esc(s.id)}">${kidRowInner(s)}</button>`).join('')
     || '<p class="muted" style="padding:8px">あてはまる児童がいません。検索の文字やしぼり込みを変えてください。</p>';
 }
 function kidJudgeHtml(s){
@@ -1899,18 +1891,54 @@ function kidFormHtml(s){
       <div class="kid-foot"><span class="muted">入力した内容はすぐに反映されます。ファイルに残すには、右上の「保存」を押してください。</span><button type="button" class="danger" data-kdel="1">この児童を削除</button></div>
     </div>`;
 }
+/* 一覧表（v1.20 で①から移した）。行を押すと、その児童の入力欄が開く */
+function renderKidTable(v){
+  if(kidF.en && !enList().includes(kidF.en)) kidF.en='';
+  const cnt=f=>S.students.filter(s=>isReg(s)&&f(s)).length;
+  const body=()=>{
+    kidListMake(); const blanks=kidObjs.reduce((a,s)=>a+blankCount(s),0);
+    $('#kidTable').innerHTML=`<div class="row" style="justify-content:space-between;margin:10px 0;min-height:34px"><span><b>${kidObjs.length}名</b>を表示 <span class="muted">（全体の通常学級 ${cnt(()=>true)}名：配慮レベル3 ${cnt(s=>level(s)===3)}／2 ${cnt(s=>level(s)===2)}　保護者対応3 ${cnt(s=>parLv(s)===3)}／2 ${cnt(s=>parLv(s)===2)}）</span></span>
+      ${blanks?`<button class="small" data-act="fillNone" title="聞き取りで「該当なし」と確認できている場合だけ押してください">表示中の未記入 ${blanks}件を「なし」にする</button>`:''}</div>
+    <div class="data-wrap"><table class="grid">
+      <tr><th class="c">ID</th><th>氏名</th><th>ふりがな</th><th class="c">性別</th><th>生年月日</th><th>所属園</th><th>就学先</th>
+        <th class="c">配慮</th><th class="c">保護者</th><th class="c">◎</th><th class="c">○</th><th class="c">リーダー</th><th>一緒／離す</th><th class="c">未記入</th><th class="c">組</th></tr>
+      ${kidObjs.map(s=>{
+        const dbl=LV_KEYS.filter(k=>s.marks[k]==='◎').length, sgl=LV_KEYS.filter(k=>s.marks[k]==='○').length, bl=blankCount(s);
+        return `<tr class="clickable" data-edit="${esc(s.id)}">
+          <td class="c" style="white-space:nowrap">${moveMark(s)}${esc(s.id)}</td><td><b>${esc(s.name)}</b>${s.special?' <span class="badge lv3" title="特に気をつけてほしい児童">特</span>':''}${s.agency?' <span class="badge lv1" title="支援機関の利用あり">機</span>':''}${s.kenshinOther?` <span class="tag ks" title="就学時健診の受診先：${esc(s.kenshinPlace||'（学校名未入力）')}">健診：他校</span>`:''}</td><td>${esc(s.kana)}</td>
+          <td class="c" style="color:${s.sex==='男'?'var(--male)':s.sex==='女'?'var(--female)':'var(--ng)'}">${esc(s.sex||'未')}</td>
+          <td>${s.dob?fmtDob(s.dob)+(isEarly(s)?' <span class="tag ea">早</span>':''):`<span style="color:var(--ng)">${esc(s.dobRaw||'未入力')}</span>`}</td>
+          <td>${esc(s.en)}</td><td>${s.dest==='通常学級'?'通常':isReg(s)?`<span class="badge">${esc(s.dest)}</span>`:`<span class="badge lv2">${esc(s.dest)}</span>`}</td>
+          <td class="c">${isReg(s)?lvBadge(s):'―'}</td><td class="c">${parBadge(s)}</td>
+          <td class="c">${dbl||''}</td><td class="c">${sgl||''}</td><td class="c">${isLeader(s)?s.marks.leader:''}</td>
+          <td>${s.friends.length?`<span class="tag" style="color:var(--ok)">一緒${s.friends.length}</span> `:''}${s.apart.length?`<span class="tag" style="color:var(--ng)">離す${s.apart.length}</span>`:''}</td>
+          <td class="c">${bl?`<span class="muted">${bl}</span>`:''}</td><td class="c">${s.cls||''}</td></tr>`;}).join('')}
+    </table></div>${kidObjs.length?'':'<p class="muted">あてはまる児童がいません。検索の文字やしぼり込みを変えてください。</p>'}
+    <p class="muted">行を押すと、その児童の入力欄が開きます。「配慮」「保護者」の点線枠は、自動判定を手で上書きした確定値です。</p>`;
+  };
+  v.innerHTML=`<div class="panel"><div class="row kid-tools">${kidViewHtml()}
+      <input type="text" id="kQ" placeholder="氏名・かなで検索" aria-label="児童を検索" value="${esc(kidF.q)}">${kidEnSel()}${kidOnlySel()}${kidSortSel()}
+      <button data-act="add" style="margin-left:auto">＋ 児童を追加</button></div>
+    <div id="kidTable"></div></div>`;
+  body();
+  $('#kQ').oninput=e=>{ kidF.q=e.target.value; body(); };
+  $('#kEn').onchange=e=>{ kidF.en=e.target.value; body(); };
+  $('#kOnly').onchange=e=>{ kidF.only=e.target.value; body(); };
+  $('#kSort').onchange=e=>{ kidF.sort=e.target.value; body(); };
+}
 function renderKids(v){
   if(!S.students.length){ needRoster(v,'<button data-act="add">1人ずつ入力する</button>'); return; }
-  const ens=enList(); if(kidF.en && !ens.includes(kidF.en)) kidF.en='';
+  if(kidView==='table'){ renderKidTable(v); return; }
+  if(kidF.en && !enList().includes(kidF.en)) kidF.en='';
   kidListMake();
   // まだ選んでいないときは、未記入のある最初の児童を開く（すぐ入力を始められるように）
   if(!byId(kidSel)) kidSel=kidIds.find(id=>isReg(byId(id))&&blankCount(byId(id))) || kidIds[0] || S.students[0].id;
   v.innerHTML=`<div class="kids">
     <div class="panel kid-side">
+      ${kidViewHtml()}
       <input type="text" id="kQ" placeholder="氏名・かなで検索（Enterで開く）" aria-label="児童を検索" value="${esc(kidF.q)}">
-      <select id="kEn" aria-label="園でしぼり込む"><option value="">すべての園</option>${ens.map(e=>`<option ${e===kidF.en?'selected':''}>${esc(e)}</option>`).join('')}</select>
-      <div class="row" style="flex-wrap:nowrap"><label class="ck"><input type="checkbox" id="kBlank" ${kidF.blank?'checked':''}>未記入だけ</label>
-        <select id="kSort" aria-label="並び順"><option value="kana">かな順</option><option value="id" ${kidF.sort==='id'?'selected':''}>ID順</option></select></div>
+      ${kidOnlySel()}
+      <div class="row" style="flex-wrap:nowrap">${kidEnSel()}${kidSortSel()}</div>
       <div class="kid-rows" id="kidRows">${kidRowsHtml()}</div>
       <button data-act="add">＋ 児童を追加</button>
     </div>
@@ -1929,7 +1957,7 @@ function renderKids(v){
   $('#kQ').oninput=e=>{ kidF.q=e.target.value; relist(); };
   $('#kQ').onkeydown=e=>{ if(e.key==='Enter' && !e.isComposing && kidIds.length){ e.preventDefault(); go(kidIds[0]); } };
   $('#kEn').onchange=e=>{ kidF.en=e.target.value; relist(); };
-  $('#kBlank').onchange=e=>{ kidF.blank=e.target.checked; relist(); };
+  $('#kOnly').onchange=e=>{ kidF.only=e.target.value; relist(); };
   $('#kSort').onchange=e=>{ kidF.sort=e.target.value; relist(); };
   v.onclick=e=>{
     const b=e.target.closest('button'); if(!b) return;
@@ -1937,7 +1965,7 @@ function renderKids(v){
     if(b.dataset.kid!==undefined){ go(b.dataset.kid); return; }
     if(b.dataset.kmove){ const d=Number(b.dataset.kmove); move(d); const n=$(`[data-kmove="${d}"]`); if(n) n.focus({preventScroll:true}); return; }
     if(b.dataset.ks){ const x=$('#ks-'+b.dataset.ks), h=$('.kid-head'); x.style.scrollMarginTop=(getComputedStyle(h).position==='sticky'?$('#topBar').offsetHeight+h.offsetHeight+8:110)+'px'; x.scrollIntoView(); return; }
-    if(b.dataset.kback){ const k=kidBack; kidBack=null; tab=k.tab; render(); window.scrollTo(0,k.y); return; }
+    if(b.dataset.kback){ const k=kidBack; kidBack=null; tab=k.tab; if(tab==='kids') kidView='table'; render(); window.scrollTo(0,k.y); return; }
     if(b.dataset.kdel){
       if(!confirm(`${dispName(s)} を削除します。よろしいですか？`)) return;
       const i=kidIds.indexOf(s.id);
@@ -1986,7 +2014,7 @@ function renderKids(v){
     let val=el.type==='checkbox'?el.checked:el.value;
     if(f==='id'){ val=String(val).trim(); if(!val){ el.value=s.id; return; } if(S.students.some(x=>x!==s&&x.id===val)){alert('そのIDは既に使われています');el.value=s.id;return;}
       const old=s.id, b=rowOf(old); S.students.forEach(x=>{x.friends=x.friends.map(i=>i===old?val:i);x.apart=x.apart.map(i=>i===old?val:i);}); s.id=val;
-      kidSel=val; kidIds=kidIds.map(i=>i===old?val:i); if(b) b.dataset.kid=val; }
+      kidSel=val; kidIds=kidIds.map(i=>i===old?val:i); if(b) b.dataset.kid=val; if(byId(old)) relist(); }   // 重複を直したときは、一覧を作り直す
     else if(f==='lvOverride'||f==='parOverride') s[f]=val?Number(val):null;
     else if(f==='dob'){ s.dob=val; s.dobRaw=''; $('#kidDob').textContent=kidDobText(s); }   // 描き直さない（年を打っている途中で欄から外れないように）
     else if(f==='kenshinOther') s.kenshinOther=(val==='1');   // 本校以外のときだけ学校名の欄を出す
@@ -1998,13 +2026,21 @@ function renderKids(v){
 }
 /* Ctrl＋↑／↓：前・次の児童 */
 document.addEventListener('keydown',e=>{
-  if(tab!=='kids' || !(e.ctrlKey||e.metaKey) || (e.key!=='ArrowDown'&&e.key!=='ArrowUp') || !S.students.length || $('#dlg').open) return;
+  if(tab!=='kids' || kidView!=='one' || !(e.ctrlKey||e.metaKey) || (e.key!=='ArrowDown'&&e.key!=='ArrowUp') || !S.students.length || $('#dlg').open) return;
   e.preventDefault(); if(document.activeElement) document.activeElement.blur();
   renderKids.move(e.key==='ArrowDown'?1:-1);
 });
 
 /* ---------- ② 聞き取りの入力 ----------
    v1.15：聞き取りシート（出力→記入→取り込み）の手順を上に、園ごとの入力の表を下に置く。園はボタンで選ぶ（mxEn） */
+/* 聞き取りシートの手順をたたむかどうか。押して開け閉めしたら、その状態をこの端末のブラウザに覚える（児童のデータは保存しない）。
+   覚えていないときは、まだ何も入力していない間だけ開いておく */
+const HS_FOLD_KEY='gakkyuHensei_hsOpen';
+let mxCell='';   // ②で選んでいるマス（描き直しても同じマスから続けられるように）
+function hsOpen(){
+  let p=null; try{ p=localStorage.getItem(HS_FOLD_KEY); }catch(e){}
+  return p!==null ? p==='1' : !S.students.some(s=>MARK_KEYS.some(k=>s.marks[k]));
+}
 function renderMatrix(v){
   const ens=enList();
   if(!S.students.length){ needRoster(v,'<button class="b-out" data-act="hsBlank">名簿なしの空の聞き取りシートを出力（Word）</button>'); return; }
@@ -2015,7 +2051,7 @@ function renderMatrix(v){
   // 園のボタンに出す印（通常学級の児童の未記入。ダッシュボードの「園ごとの入力状況」と同じ数え方）
   const enSt=en=>{ const b=S.students.filter(s=>(en==='*'||s.en===en)&&isReg(s)&&blankCount(s)).length; return b?`<small class="y">未記入 ${b}名</small>`:'<small class="ok">✓</small>'; };
   const one=mxEn!=='*';
-  v.innerHTML=`<div class="panel"><h2>聞き取りシート（Word）を使う</h2>
+  v.innerHTML=`<details class="panel hs" ${hsOpen()?'open':''}><summary>聞き取りシート（Word）を使う<span class="muted">出力 → 記入 → 取り込む</span></summary>
     <div class="hs-steps">
       <div><h3>1　聞き取りシートを出力する</h3><p>園の名簿と、児童名・◎○の選択欄が入ったWordです（1園に1枚）。</p>
         <div class="row"><button class="b-out primary" data-act="hsOutAll" ${ens.length?'':'disabled'}>全${ens.length}園をまとめて出力（ZIP）</button>
@@ -2023,26 +2059,49 @@ function renderMatrix(v){
       <div><h3>2　聞き取って記入する</h3><p>園での聞き取りの内容を、Wordのシートに記入して保存します。ZIPは「すべて展開」してから使います。</p></div>
       <div><h3>3　記入したシートを取り込む</h3><p>1園ずつ選びます。取り込む前に確認画面が出ます。</p>
         <button class="b-in" data-act="hsIn">記入したシートを取り込む</button></div>
-    </div></div>
+    </div></details>
   <div class="panel"><h2>画面で入力・確認する</h2>
     <div class="picks" id="mxPicks">${ens.map(e=>`<button class="pick ${e===mxEn?'on':''}" data-pick-en="${esc(e)}">${esc(e)}${enSt(e)}</button>`).join('')}<button class="pick ${one?'':'on'}" data-pick-en="*">全員</button></div>
-    <div class="row" style="justify-content:space-between;margin:10px 0"><span class="muted" style="flex:1;min-width:260px">${one?esc(mxEn):'全員'} ${list.length}名。マスを押すたびに　未記入 → なし → ○ → ◎ → 未記入　と変わります（右クリックで逆回り）。氏名を押すと「児童の情報」が開き、具体的な様子も入力できます。</span>
+    <div class="row" style="justify-content:space-between;margin:10px 0"><span class="muted" style="flex:1;min-width:260px">${one?esc(mxEn):'全員'} ${list.length}名。マスを選んでキーで入力すると、右のマスへ進みます。マスを押すたびに切り替えることもできます（右クリックで逆回り）。氏名を押すと「児童の情報」が開き、具体的な様子も入力できます。</span>
       <button data-act="mxFill">この表の未記入をすべて「なし」にする</button></div>
+    <div class="keys" style="margin-bottom:8px"><b>キー</b><span><kbd>1</kbd> なし</span><span><kbd>2</kbd> ○</span><span><kbd>3</kbd> ◎</span><span><kbd>0</kbd> 未記入に戻す</span><span><kbd>↑</kbd> <kbd>↓</kbd> <kbd>←</kbd> <kbd>→</kbd> 移動</span></div>
     <div class="mx-wrap"><table class="mx">
       <thead><tr><th class="nm" rowspan="2">氏名</th>
         <th colspan="${A_ITEMS.length}" class="gA">Ａ 行動・発達</th><th colspan="${B_ITEMS.length}" class="gB">Ｂ 生活面</th><th colspan="2" class="gC">Ｃ</th><th colspan="${E_ITEMS.length}" class="gE">Ｅ 家庭・保護者</th>
         <th rowspan="2">配慮</th><th rowspan="2">保護者</th></tr>
         <tr>${cols.map(c=>`<th class="hz g${c.g}" title="${esc(c.l+'：'+c.h)}">${esc(c.s||c.l)}</th>`).join('')}</tr></thead>
       <tbody>${list.map(s=>`<tr><td class="nm"><a href="#" data-edit="${esc(s.id)}">${esc(s.name)}</a> <span class="muted">${esc(s.sex)}${!isReg(s)?'・特支':s.dest==='通級'?'・通級':''}</span></td>
-        ${cols.map(c=>{const m=s.marks[c.k];return `<td class="mk v-${MARK_CLASS[m]}" data-mx="${esc(s.id)}|${c.k}">${m==='なし'?'－':m||'·'}</td>`;}).join('')}
+        ${cols.map(c=>{const m=s.marks[c.k];return `<td class="mk v-${MARK_CLASS[m]}" data-mx="${esc(s.id)}|${c.k}" tabindex="-1">${m==='なし'?'－':m||'·'}</td>`;}).join('')}
         <td class="c">${lvBadge(s)}</td><td class="c">${parBadge(s)}</td></tr>`).join('')}</tbody>
     </table></div></div>`;
   $('#mxPicks').onclick=e=>{ const b=e.target.closest('[data-pick-en]'); if(b){ mxEn=b.dataset.pickEn; render(); } };
-  const cyc=(td,dir)=>{ const [id,k]=td.dataset.mx.split('|'); const s=byId(id); const L=marksOf(k); const i=Math.max(0,L.indexOf(s.marks[k])); s.marks[k]=L[(i+dir+L.length)%L.length]; markDirty();
-    const m=s.marks[k]; td.className='mk v-'+MARK_CLASS[m]; td.textContent=m==='なし'?'－':m||'·';
+  const setMk=(td,m)=>{ const [id,k]=td.dataset.mx.split('|'); const s=byId(id); s.marks[k]=m; markDirty();
+    td.className='mk v-'+MARK_CLASS[m]; td.textContent=m==='なし'?'－':m||'·';
     const tr=td.parentElement; tr.children[tr.children.length-2].innerHTML=lvBadge(s); tr.children[tr.children.length-1].innerHTML=parBadge(s);
     const pk=[...$('#mxPicks').children].find(b=>b.dataset.pickEn===s.en); if(pk) pk.querySelector('small').outerHTML=enSt(s.en); };
-  v.querySelector('table.mx').addEventListener('click',e=>{const td=e.target.closest('td[data-mx]'); if(td) cyc(td,1);});
+  const cyc=(td,dir)=>{ const [id,k]=td.dataset.mx.split('|'); const L=marksOf(k), i=Math.max(0,L.indexOf(byId(id).marks[k])); setMk(td, L[(i+dir+L.length)%L.length]); };
+  // v1.20：キーボード入力。選んでいるマスは1つだけ Tab で入れるようにし（tabindex=0）、矢印で動かす
+  const mx=v.querySelector('table.mx'), cells=[...mx.querySelectorAll('tbody tr')].map(tr=>[...tr.querySelectorAll('td[data-mx]')]);
+  const setCur=td=>{ const o=mx.querySelector('td[tabindex="0"]'); if(o) o.tabIndex=-1; td.tabIndex=0; mxCell=td.dataset.mx; };
+  const goCell=(y,x)=>{ const td=cells[y]&&cells[y][x]; if(!td) return; td.focus({preventScroll:true}); td.scrollIntoView({block:'nearest',inline:'nearest'}); };
+  { const f=cells.flat(), td=f.find(c=>c.dataset.mx===mxCell)||f[0]; if(td) setCur(td); }
+  mx.addEventListener('focusin',e=>{ const td=e.target.closest('td[data-mx]'); if(td) setCur(td); });
+  mx.addEventListener('keydown',e=>{
+    const td=e.target.closest('td[data-mx]'); if(!td || e.ctrlKey || e.metaKey || e.altKey) return;
+    const y=cells.findIndex(R=>R.includes(td)), x=cells[y].indexOf(td), W=cells[y].length;
+    const mv={ArrowUp:[y-1,x],ArrowDown:[y+1,x],ArrowLeft:[y,x-1],ArrowRight:[y,x+1],Home:[y,0],End:[y,W-1]}[e.key];
+    if(mv){ e.preventDefault(); goCell(...mv); return; }
+    if(e.key===' '||e.key==='Enter'){ e.preventDefault(); cyc(td,1); return; }
+    // 数字は e.code で見る（日本語入力がオンのままでも入るように）
+    const d=/^(Digit|Numpad)([0-3])$/.exec(e.code), m=e.key==='Delete'||e.key==='Backspace'?'':d&&!e.shiftKey?['','なし','○','◎'][Number(d[2])]:null;
+    if(m===null) return;
+    e.preventDefault();
+    if(!marksOf(td.dataset.mx.split('|')[1]).includes(m)){ toast('リーダー性は「なし」か「◎」で入れます'); return; }
+    setMk(td,m);
+    if(x+1<W) goCell(y,x+1); else goCell(y+1,0);   // 右のマスへ。右はしなら次の児童へ
+  });
+  v.querySelector('details.hs>summary').addEventListener('click',()=>{ const open=!v.querySelector('details.hs').open; try{ localStorage.setItem(HS_FOLD_KEY, open?'1':'0'); }catch(e){} });
+  mx.addEventListener('click',e=>{const td=e.target.closest('td[data-mx]'); if(td) cyc(td,1);});
   v.querySelector('table.mx').addEventListener('contextmenu',e=>{const td=e.target.closest('td[data-mx]'); if(td){e.preventDefault();cyc(td,-1);}});
 }
 
@@ -2051,7 +2110,7 @@ function renderForm(v){
   const K=Number(S.settings.classCount);
   const target=S.students.filter(isTarget), others=S.students.filter(s=>!isTarget(s));
   if(!S.students.length){ needRoster(v); return; }
-  if(!target.length){ v.innerHTML='<div class="panel">編制の対象の児童がいません。① 取り込む で、児童の就学先を確かめてください。</div>'; return; }
+  if(!target.length){ v.innerHTML='<div class="panel">編制の対象の児童がいません。「児童の情報」で、児童の就学先を確かめてください。<div class="row" style="margin-top:8px"><button data-kids-table="">一覧表を開く</button></div></div>'; return; }
   const cs=currentStats();
   const sel=selId?byId(selId):null;
   const relF=new Set(sel?sel.friends:[]), relA=new Set(sel?sel.apart:[]);
@@ -2075,14 +2134,14 @@ function renderForm(v){
   const unas=byCls(0).concat(target.filter(s=>s.cls>K)).sort(cmpKana);
   const colsN=K+(unas.length?1:0);
   v.innerHTML=`
-  <div class="panel row" style="justify-content:space-between">
+  <div class="panel row" style="gap:8px 16px">
     <div class="row">
       <button class="primary" data-act="runFresh">自動編制（最初から）</button>
       <button data-act="runImprove">今の配置を改善</button>
-      <button data-act="unlockAll">固定をすべて解除</button>
-      <button data-act="clearCls">配置をすべて解除</button>
     </div>
     <div class="muted">学級数 ${K}（「設定」で変更）／対象 ${target.length}名${others.length?`／特別支援等 ${others.length}名は対象外`:''}</div>
+    <div class="release"><button class="small" data-act="unlockAll" ${target.some(s=>s.lock)?'':'disabled'}>固定をすべて解除</button>
+      <button class="small danger" data-act="clearCls" ${target.some(s=>s.cls)?'':'disabled'}>配置をすべて解除</button></div>
   </div>
   ${cs.viol.length?`<div class="alert ng"><b>「離したほうがよい子」が同じ学級になっています（${cs.viol.length}件）</b><br>${cs.viol.map(([a,b])=>`${esc(dispName(a))} ⇔ ${esc(dispName(b))}（${a.cls}組）`).join('<br>')}</div>`:''}
   <div class="lay">
@@ -2338,8 +2397,8 @@ function renderHelp(v){
   <ul>
     <li><b>① 取り込む</b>（C4thの新入生名簿から取り込む）：「入力用Excelを出力」で空のExcelを出し、C4thの新入生名簿の内容を1人1行で写して、「名簿を取り込む（Excel）」で読み込みます。「＋ 児童を追加」で1人ずつ入力することもできます。</li>
     <li><b>② 聞き取りの入力</b>（幼保引継ぎの内容を取り込む）：まず聞き取りシート（Word）を出力します。全園をまとめて出すことも（ZIP）、1園だけ出すこともできます。その園の名簿と、児童名・◎○のプルダウンが入ったシートです（1園につき1枚、1行に1人）。記入したら「記入したシートを取り込む」で読み込むと、確認画面のあとで児童データに入ります。名前が出た児童はシートの◎○と内容で書き換え（シートで空欄のところはアプリの内容を残す）、記入があった項目で名前が出なかったその園の児童は、未記入なら「なし」にします。記入がない項目（聞き忘れ）は変えません。</li>
-    <li><b>シートを使わずに入力する</b>：②の下の表で園を選び、マスを押して ◎／○／なし を入れます。具体的な様子や「仲の良い子」「離したほうがよい子」は、氏名を押して「児童の情報」で入力します（相手は名簿から選びます）。</li>
-    <li><b>児童の情報</b>：左の目次の「児童の情報」は、どの画面からでも開けます。左の一覧で児童を選ぶと、右にその児童の入力欄が出ます。氏名・かなで検索して Enter でも開けます。「次の児童」（Ctrl＋↓）「前の児童」（Ctrl＋↑）で、同じ項目を見たまま児童を切り替えられます。◎○を付けたあと見出しの右の「残り○項目を「なし」にする」を押すと、その児童の未記入がまとめて「なし」になります（「元に戻す」で戻せます）。「仲の良い子」「離したほうがよい子」は、氏名・かなの一部を入れて、出てきた児童を押すと追加されます。①②③で児童を押したときも同じ画面が開き、「戻る」で元の画面に戻ります。</li>
+    <li><b>シートを使わずに入力する</b>：②の下の表で園を選び、マスを選んで、キーの 1＝なし、2＝○、3＝◎、0＝未記入 で入れます（入れると右のマスへ進み、矢印キーでも動けます）。マスを押して切り替えることもできます。具体的な様子や「仲の良い子」「離したほうがよい子」は、氏名を押して「児童の情報」で入力します（相手は名簿から選びます）。</li>
+    <li><b>児童の情報</b>：左の目次の「児童の情報」は、どの画面からでも開けます。左の一覧で児童を選ぶと、右にその児童の入力欄が出ます。「一覧表」に切り替えると、全員の名簿・配慮レベル・未記入の数・組を表で見られ、行を押すとその児童の入力欄が開きます。未記入がある児童、性別・生年月日が未入力の児童などにしぼり込めます。氏名・かなで検索して Enter でも開けます。「次の児童」（Ctrl＋↓）「前の児童」（Ctrl＋↑）で、同じ項目を見たまま児童を切り替えられます。◎○を付けたあと見出しの右の「残り○項目を「なし」にする」を押すと、その児童の未記入がまとめて「なし」になります（「元に戻す」で戻せます）。「仲の良い子」「離したほうがよい子」は、氏名・かなの一部を入れて、出てきた児童を押すと追加されます。①②③で児童を押したときも同じ画面が開き、「戻る」で元の画面に戻ります。</li>
     <li><b>レベルを確認する</b>：配慮レベル・保護者対応レベルは自動で判定されます。実態と合わないときは、「児童の情報」の「確定」で上書きします。</li>
     <li><b>③ 編制する</b>：「自動編制（最初から）」を押します。結果はドラッグで手直しでき、バランス表がその場で更新されます。動かしたくない児童は🔓で固定してから「今の配置を改善」を押すと、残りの児童だけで調整し直します。</li>
     <li><b>④ 印刷する</b>：クラス名簿・下校グループ名簿・個人カルテ・単票・編制結果サマリから選んで印刷します。</li>
@@ -2361,7 +2420,7 @@ function renderHelp(v){
     <tr><th>家庭・保護者</th><td>非常に多い／難しい／不備が多い／大きな差→◎、多い／ときどき難しい／ときどき不備／やや差→○</td></tr>
     <tr><th>確定レベル</th><td>シートの「配慮レベル（確定）」「保護者対応レベル（確定）」が新しい自動判定と違う場合は、確定値として引き継ぎます。</td></tr>
     <tr><th>取り込み方</th><td>児童データがあるときは、取り込む前に選びます。<br><b>IDで照らし合わせる</b>：同じIDの児童は、Excelで入力されているセルだけ書き換えます（空欄はアプリの内容を残す）。入・出、就学時健診の受診先、組、固定は残ります。Excelにない児童は残し、新しいIDは追加します。IDが同じで氏名が違う児童がいるときは、取り込む前に確認が出ます。<br><b>入れ替える</b>：今の児童データをすべて消して、Excelの児童だけにします。</td></tr>
-    <tr><th>人間関係</th><td>氏名を名簿と照合します（全角・半角スペースや 邉／辺、髙／高 などの違いは同じとみなします）。照合できなかった名前は、① 取り込む の上部に一覧で出ます。</td></tr>
+    <tr><th>人間関係</th><td>氏名を名簿と照合します（全角・半角スペースや 邉／辺、髙／高 などの違いは同じとみなします）。照合できなかった名前は、① 取り込む の「取り込んだ名簿の確認」に一覧で出ます。</td></tr>
   </table>
   <p class="muted">学級編制アプリ ver.${APP_VERSION}（${APP_UPDATED} 更新）　／　インターネット接続なしで動作します（Microsoft Edge・Google Chrome 推奨）。</p></div>`;
 }
@@ -2427,7 +2486,10 @@ function confirmDiscard(){ return !dirty || !S.students.length || confirm('保�
 
 document.addEventListener('click',e=>{
   if(e.target.closest('[data-undo]')){ undoLast(); return; }
-  const t=e.target.closest('[data-tab]'); if(t){ tab=t.dataset.tab; kidBack=null; render(); window.scrollTo(0,0); if(tab==='kids'&&$('#kQ')) $('#kQ').focus({preventScroll:true}); return; }
+  const t=e.target.closest('[data-tab]'); if(t){ tab=t.dataset.tab; kidBack=null; kidView='one'; render(); window.scrollTo(0,0); if(tab==='kids'&&$('#kQ')) $('#kQ').focus({preventScroll:true}); return; }
+  const kt=e.target.closest('[data-kids-table]'); if(kt){ openKids('table', kt.dataset.kidsTable); return; }
+  const ko=e.target.closest('[data-kids-only]'); if(ko){ openKids('one', ko.dataset.kidsOnly); return; }
+  const kv=e.target.closest('[data-kview]'); if(kv){ kidView=kv.dataset.kview; kidBack=null; render(); window.scrollTo(0,0); return; }
   const ed=e.target.closest('[data-edit]'); if(ed && !e.target.closest('dialog')){ e.preventDefault(); openKid(ed.dataset.edit); return; }
   const u=e.target.closest('[data-unm-ok],[data-unm-del]');
   if(u){
@@ -2449,10 +2511,9 @@ document.addEventListener('click',e=>{
   if(act==='hsOutPrint') downloadHearing($('#hsEn').value);
   if(act==='hsOutAll') downloadHearingAll();
   if(act==='openJson') openJsonFile();
-  if(act==='add'){ const s=blankStudent(nextId()); const en=tab==='kids'?kidF.en:dataFilter.en; if(en) s.en=en; S.students.push(s); markDirty(); openKid(s.id); kidF.q=''; render(); const f=$('#kidMain [data-f="name"]'); if(f) f.focus({preventScroll:true}); }
+  if(act==='add'){ const s=blankStudent(nextId()); if(tab==='kids'&&kidF.en) s.en=kidF.en; S.students.push(s); markDirty(); openKid(s.id); kidF.q=''; kidF.only=''; render(); const f=$('#kidMain [data-f="name"]'); if(f) f.focus({preventScroll:true}); }
   if(act==='fillNone'){
-    let list=S.students; if(dataFilter.en) list=list.filter(s=>s.en===dataFilter.en);
-    if(dataFilter.dest==='reg') list=list.filter(s=>isReg(s)); if(dataFilter.dest==='sp') list=list.filter(s=>!isReg(s));
+    const list=kidObjs.filter(s=>blankCount(s));   // 一覧表に表示している児童
     if(!confirm(`${list.length}名分の未記入の項目を「なし」にします。聞き取りで該当なしと確認できている場合だけ実行してください。`)) return;
     undoable(`${list.length}名の未記入をまとめて「なし」に`, ()=>list.forEach(s=>MARK_KEYS.forEach(k=>{ if(!s.marks[k]) s.marks[k]='なし'; }))); markDirty(); render(); }
   if(act==='mxFill'){
@@ -2547,7 +2608,7 @@ $('#fileJson').onchange=async e=>{
        lv：'r'赤（直さないと編制が正しくならない）／'y'黄（確かめたい）／'p'紫（未保存）／'b'青（次の一歩）／'g'緑（済んだ）
        go：押したときの動き（{tab, en} でその画面へ移る、または関数）
    ・赤・黄がないときだけ、青（次の一歩）か緑（済んだ）を出す
-   ・数え方は①児童データの注意・③のバランス表（currentStats）と同じ
+   ・数え方は①の「取り込んだ名簿の確認」・③のバランス表（currentStats）と同じ
    ===================================================================== */
 function calcTodo(){
   const T=[];
@@ -2558,13 +2619,12 @@ function calcTodo(){
   // ① 児童データ
   const unm=S.students.reduce((a,s)=>a+s.unmatched.friends.length+s.unmatched.apart.length,0);
   if(unm) add('r',`照合できなかった名前 ${unm}件`,{tab:'data'});
-  const ids=new Map(); S.students.forEach(s=>ids.set(s.id,(ids.get(s.id)||0)+1));
-  const dup=[...ids].filter(([,c])=>c>1).map(([id])=>id);
-  if(dup.length) add('r',`IDの重複：${list3(dup)}`,{tab:'data'});
+  const dup=dupIds();
+  if(dup.length) add('r',`IDの重複：${list3(dup)}`,()=>openKids('one','dup'));
   const noSex=S.students.filter(s=>s.sex!=='男'&&s.sex!=='女');
-  if(noSex.length) add('y',`性別が未入力 ${noSex.length}名（${list3(noSex.map(dispName))}）`,{tab:'data'});
+  if(noSex.length) add('y',`性別が未入力 ${noSex.length}名（${list3(noSex.map(dispName))}）`,()=>openKids('one','base'));
   const noDob=S.students.filter(s=>!s.dob);
-  if(noDob.length) add('y',`生年月日が未入力 ${noDob.length}名`,{tab:'data'});
+  if(noDob.length) add('y',`生年月日が未入力 ${noDob.length}名`,()=>openKids('one','base'));
   // ② 聞き取りの未記入（通常学級の児童。園ごと）
   const reg=S.students.filter(s=>isReg(s));
   const byEn=new Map(); reg.forEach(s=>{ const b=blankCount(s); if(b) byEn.set(s.en||'（園なし）',(byEn.get(s.en||'（園なし）')||0)+b); });
@@ -2586,7 +2646,7 @@ function calcTodo(){
   if(dirty) add('p','保存していない変更があります（押すと保存）', ()=>$('#btnSave').click());
   // 赤・黄がないときだけ、次の一歩
   if(!T.some(t=>t.lv==='r'||t.lv==='y')){
-    if(!c || !c.m.n) add('b','③ 編制する の対象の児童がいません（就学先を確かめる）',{tab:'data'});
+    if(!c || !c.m.n) add('b','③ 編制する の対象の児童がいません（就学先を確かめる）',()=>openKids('table',''));
     else if(!assigned) add('b','③ 編制する で「自動編制（最初から）」を押す',{tab:'form'});
     else add('g','編制できました。④ 印刷する で名簿を印刷できます',{tab:'print'});
   }
