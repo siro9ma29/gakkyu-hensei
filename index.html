@@ -379,6 +379,12 @@ main button:not(.primary):not(.danger).b-out,main button:not(.primary):not(.dang
 .rel-list button small{color:var(--sub)}
 .rel-list button.hi,.rel-list button:not(:disabled):hover{background:var(--accent-weak)}
 .rel-list .none{padding:8px 10px;margin:0}
+/* v1.19：元に戻す（操作の直後に下に出る帯と、「次にやること」の帯の右はしのボタン） */
+.undobar{position:fixed;left:50%;bottom:74px;transform:translateX(-50%);z-index:98;display:flex;align-items:center;gap:14px;max-width:92vw;background:#24313d;color:#fff;border-radius:8px;padding:8px 10px 8px 18px;box-shadow:0 6px 20px rgba(0,0,0,.25)}
+.undobar[hidden]{display:none}
+.undobar button{white-space:nowrap;font-weight:700;color:var(--accent)}
+.td-undo{margin-left:auto;border-radius:16px;padding:3px 12px;font-size:13px;max-width:360px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media print{ .undobar,.todobar{display:none!important} }
 details.prep>summary{cursor:pointer;font-weight:700}
 details.prep>div{margin-top:10px}
 </style>
@@ -427,11 +433,12 @@ details.prep>div{margin-top:10px}
 <dialog id="dlg"></dialog>
 <div id="printArea"></div>
 <div class="toast" id="toast"></div>
+<div class="undobar" id="undoBar" role="status" hidden><span id="undoMsg"></span><button type="button" data-undo="1">元に戻す</button></div>
 
 <script>
 'use strict';
 /* =====================================================================
-   学級編制アプリ  ver.1.18
+   学級編制アプリ  ver.1.19
    ・データは JSON ファイルで保存（ブラウザ内には保存しない）
    ・判定ルール（聞き取りシートの判定欄は v1.6 でなくした。判定はアプリだけで行う）
      配慮レベル  ：A行動・発達(8)＋B生活面(5)＋Cトラブル傾向 の ◎の数
@@ -441,7 +448,7 @@ details.prep>div{margin-top:10px}
    ・「離したほうがよい子」は絶対条件、「仲の良い子」はできれば同じ学級
    ===================================================================== */
 
-const APP_VERSION = '1.18';
+const APP_VERSION = '1.19';
 const APP_UPDATED = '2026-12-25';
 const MARKS = ['', 'なし', '○', '◎'];
 const MARK_CLASS = {'':'blank','なし':'none','○':'sgl','◎':'dbl'};
@@ -827,6 +834,70 @@ async function parseExcel(file){
   return {list:rawRel, sheet:sheetName};
 }
 /* 取り込み①：入れ替える（今の児童データを消して、Excelの児童だけにする） */
+/* =====================================================================
+   元に戻す（v1.19）
+   ・戻せるようにしたい操作は undoable('操作の名前', ()=>{ …S を変える処理… }) で包む。
+     包んだ処理の前後をくらべて、変わったところだけを覚える（20回分。アプリを閉じる・別のデータを開くと消える）
+   ・戻すのは「その操作で変わったところ」だけ。操作のあとに手で直したところは、直した内容を残す
+   ===================================================================== */
+const UNDO_MAX=20;
+let undoStack=[];
+function undoable(label, fn, o={}){
+  const B=S.students.map((s,i)=>({s,i,j:JSON.stringify(s)})), setB=JSON.stringify(S.settings), logB=S.log.slice(), file={fileName,fileHandle};
+  const ret=fn();
+  const now=new Set(S.students), had=new Set(B.map(x=>x.s));
+  const rec={label, kid:o.kid||null, n:o.n||0, file:o.file?file:null, setB, setA:JSON.stringify(S.settings), logB:logB.length&&!S.log.includes(logB[0])?logB:null,
+    removed:B.filter(x=>!now.has(x.s)), added:S.students.filter(s=>!had.has(s)),
+    changed:B.filter(x=>now.has(x.s)).map(x=>({s:x.s, b:x.j, a:JSON.stringify(x.s)})).filter(x=>x.a!==x.b)};
+  if(!rec.removed.length && !rec.added.length && !rec.changed.length && rec.setA===rec.setB) return ret;
+  undoStack.push(rec); if(undoStack.length>UNDO_MAX) undoStack.shift();
+  if(!o.quiet) showUndoBar(label);
+  return ret;
+}
+function showUndoBar(label){
+  $('#undoMsg').textContent=label; $('#undoBar').hidden=false;
+  clearTimeout(showUndoBar._t); showUndoBar._t=setTimeout(hideUndoBar,10000);
+}
+function hideUndoBar(){ $('#undoBar').hidden=true; }
+function clearUndo(){ undoStack=[]; hideUndoBar(); }
+/* 今の値が「操作の直後」と同じところだけ、「操作の前」に戻す */
+function undoFields(cur, b, a, skip=[]){
+  for(const k of new Set([...Object.keys(b),...Object.keys(a)])){
+    if(skip.includes(k)) continue;
+    const jb=JSON.stringify(b[k]), ja=JSON.stringify(a[k]);
+    if(jb===ja || JSON.stringify(cur[k])!==ja) continue;
+    if(jb===undefined) delete cur[k]; else cur[k]=JSON.parse(jb);
+  }
+}
+function undoLast(){
+  const u=undoStack.pop(); if(!u) return;
+  const add=new Set(u.added); S.students=S.students.filter(s=>!add.has(s));
+  // 消えた児童を元の位置に戻す。その間に同じIDが使われていたら、新しいIDを付ける
+  const newId=new Map();
+  u.removed.forEach(x=>{ const s=Object.assign(x.s, JSON.parse(x.j)); if(byId(s.id)){ const id=nextId(); newId.set(s.id,id); s.id=id; } S.students.splice(Math.min(x.i,S.students.length),0,s); });
+  const live=new Set(S.students), idOf=i=>newId.get(i)||i;
+  u.changed.forEach(({s,b,a})=>{
+    if(!live.has(s)) return;
+    b=JSON.parse(b); a=JSON.parse(a);
+    undoFields(s,b,a,['id','marks','notes','friends','apart']);
+    undoFields(s.marks,b.marks,a.marks); undoFields(s.notes,b.notes,a.notes);
+    // 仲の良い子・離す子：その操作で消えた相手を足し、増えた相手を外す（あとから足した相手は残す）
+    for(const [k,other] of [['friends','apart'],['apart','friends']]){
+      b[k].filter(i=>!a[k].includes(i)).map(idOf).forEach(i=>{ if(!s[k].includes(i)&&!s[other].includes(i)) s[k].push(i); });
+      s[k]=s[k].filter(i=>!a[k].includes(i)||b[k].includes(i));
+    }
+  });
+  const ids=new Set(S.students.map(s=>s.id));
+  S.students.forEach(s=>['friends','apart'].forEach(k=>{ s[k]=s[k].filter(i=>i!==s.id&&ids.has(i)); }));
+  undoFields(S.settings, JSON.parse(u.setB), JSON.parse(u.setA));
+  if(u.logB) S.log=S.log.concat(u.logB).slice(0,500);
+  if(u.file && !fileName && !fileHandle){ fileName=u.file.fileName; fileHandle=u.file.fileHandle; }
+  addLog('元に戻す', u.label, '', '', '');
+  if(u.removed.length===1) kidSel=u.removed[0].s.id;
+  hideUndoBar(); dirty=true; const y=window.scrollY; render(); window.scrollTo(0,y);
+  toast('元に戻しました：'+u.label+(newId.size?`（IDは重複するため ${[...newId.values()].join('、')} に変えました）`:''));
+}
+
 function importReplace(p, fname){
   const report={mode:'replace', n:0, special:0, lvOv:0, parOv:0, dobNg:[], unmatched:0, sheet:p.sheet};
   S={settings:S.settings, students:p.list.map(x=>x.s), log:[]};
@@ -1349,7 +1420,7 @@ function showHearingPreview(parsed){
   d.onclick=e=>{ const b=e.target.closest('[data-hp]'); if(!b) return;
     if(b.dataset.hp==='cancel'){ d.close(); return; }
     if(b.dataset.hp==='ok' && d._P){
-      const R=applyHearing(d._P); markDirty(); d.close(); tab='matrix'; mxEn=d._P.en; render();
+      const R=undoable(`聞き取りシートの取り込み（${d._P.en}）`, ()=>applyHearing(d._P)); markDirty(); d.close(); tab='matrix'; mxEn=d._P.en; render();
       alert(`聞き取りシートを取り込みました（${d._P.en}）\n\n・シートに名前が出た児童 ${R.kids}名\n・◎○を書き換えたところ ${R.marks}か所\n・「なし」にしたところ ${R.none}か所\n・仲の良い子／離す の組み合わせを追加 ${R.rel}組`+(R.relNg.length?`\n・取り込まなかった組み合わせ ${R.relNg.length}組：\n　${R.relNg.join('\n　')}`:'')+`\n\n取り込んだ内容は、まだファイルに保存されていません。右上の「保存（JSON）」で保存してください。`);
     } };
   d.onclose=null;
@@ -1463,8 +1534,9 @@ function runFormation(mode){
     const r=localSearch(m,st,movable); best=Int32Array.from(st.cls); bestCost=r.cost; tries=1;
   }
   let changed=0;
-  m.stu.forEach((s,i)=>{ if(s.cls!==best[i]) changed++; s.cls=best[i]; });
-  S.students.filter(s=>!isTarget(s)).forEach(s=>s.cls=0);
+  undoable(mode==='fresh'?'自動編制（最初から）':'今の配置を改善', ()=>{
+    m.stu.forEach((s,i)=>{ if(s.cls!==best[i]) changed++; s.cls=best[i]; });
+    S.students.filter(s=>!isTarget(s)).forEach(s=>s.cls=0); });
   const st=makeState({...m, cls:best});
   addLog(mode==='fresh'?'自動編制':'改善', `${m.n}名／${m.K}学級`, '', '',
     `${changed}名の所属が変化／評価値 ${bestCost.toFixed(1)}／試行${tries}回／固定${m.n-movable.length}名` + (st.apartV?`／離す指定の未達成 ${st.apartV}件`:''));
@@ -1763,11 +1835,10 @@ function kidJumpHtml(s){
   return [['base','基本',''],['A','Ａ 行動',bl(A_ITEMS)],['B','Ｂ 生活',bl(B_ITEMS)],['C','Ｃ 関係',bl(C_ITEMS)],['D','Ｄ 総合',''],['E','Ｅ 家庭',bl(E_ITEMS)]]
     .map(([k,l,n])=>`<button type="button" data-ks="${k}">${l}${n}</button>`).join('');
 }
-/* 1人分の未記入をまとめて「なし」にするボタン（v1.18）。押した直後は「元に戻す」を出す（kidUndo＝{id, keys}） */
-let kidUndo=null;
+/* 1人分の未記入をまとめて「なし」にするボタン（v1.18）。押した直後は「元に戻す」を出す */
 function kidFillHtml(s){
-  const n=blankCount(s), u=kidUndo&&kidUndo.id===s.id?kidUndo.keys.length:0;
-  return (u?`<span style="color:var(--ok);font-weight:700">✓ 「なし」にしました</span><button type="button" data-kundo="1" title="今まとめて「なし」にした項目を、未記入に戻す">元に戻す（${u}項目）</button>`:'')
+  const n=blankCount(s), last=undoStack[undoStack.length-1], u=last&&last.kid===s?last.n:0;
+  return (u?`<span style="color:var(--ok);font-weight:700">✓ 「なし」にしました</span><button type="button" data-undo="1" title="今まとめて「なし」にした項目を、未記入に戻す">元に戻す（${u}項目）</button>`:'')
     + (n?`<button type="button" data-kfill="1" title="◎○を付けたあとに押します。入力済みの項目は変わりません">残り${n}項目を「なし」にする</button>`:'');
 }
 function kidFormHtml(s){
@@ -1833,7 +1904,6 @@ function renderKids(v){
   const ens=enList(); if(kidF.en && !ens.includes(kidF.en)) kidF.en='';
   kidListMake();
   // まだ選んでいないときは、未記入のある最初の児童を開く（すぐ入力を始められるように）
-  kidUndo=null;
   if(!byId(kidSel)) kidSel=kidIds.find(id=>isReg(byId(id))&&blankCount(byId(id))) || kidIds[0] || S.students[0].id;
   v.innerHTML=`<div class="kids">
     <div class="panel kid-side">
@@ -1853,7 +1923,7 @@ function renderKids(v){
   const row=()=>{ const b=rowOf(kidSel); if(b) b.innerHTML=kidRowInner(cur()); };
   const showRow=()=>{ const b=rowOf(kidSel), w=$('#kidRows'); if(b) w.scrollTop=Math.max(0, b.offsetTop-w.offsetTop-w.clientHeight/2); };
   // 児童を切り替える。スクロールの位置は変えない（同じ項目を、児童を替えながら続けて入力できるように）
-  const go=id=>{ kidUndo=null; const o=rowOf(kidSel); if(o) o.classList.remove('on'); kidSel=id; const b=rowOf(id); if(b){ b.classList.add('on'); b.scrollIntoView({block:'nearest'}); } draw(); };
+  const go=id=>{ const o=rowOf(kidSel); if(o) o.classList.remove('on'); kidSel=id; const b=rowOf(id); if(b){ b.classList.add('on'); b.scrollIntoView({block:'nearest'}); } draw(); };
   const move=d=>{ const id=kidIds[kidIds.indexOf(kidSel)+d]; if(id!==undefined && kidIds.includes(kidSel)) go(id); };
   renderKids.move=move;
   $('#kQ').oninput=e=>{ kidF.q=e.target.value; relist(); };
@@ -1871,13 +1941,14 @@ function renderKids(v){
     if(b.dataset.kdel){
       if(!confirm(`${dispName(s)} を削除します。よろしいですか？`)) return;
       const i=kidIds.indexOf(s.id);
-      S.students.forEach(x=>{x.friends=x.friends.filter(i=>i!==s.id); x.apart=x.apart.filter(i=>i!==s.id);});
-      S.students=S.students.filter(x=>x!==s); markDirty(); kidSel=kidIds[i+1]||kidIds[i-1]||null; render(); window.scrollTo(0,0); return;
+      undoable(`${dispName(s)} の削除`, ()=>{
+        S.students.forEach(x=>{x.friends=x.friends.filter(i=>i!==s.id); x.apart=x.apart.filter(i=>i!==s.id);});
+        S.students=S.students.filter(x=>x!==s); });
+      markDirty(); kidSel=kidIds[i+1]||kidIds[i-1]||null; render(); window.scrollTo(0,0); return;
     }
     const seg=b.closest('[data-seg]');
-    if(seg){ const k=seg.dataset.seg; s.marks[k]=b.dataset.v; if(kidUndo) kidUndo.keys=kidUndo.keys.filter(x=>x!==k); seg.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b)); marked(); return; }
-    if(b.dataset.kfill){ const keys=MARK_KEYS.filter(k=>!s.marks[k]); keys.forEach(k=>s.marks[k]='なし'); kidUndo={id:s.id, keys}; draw(); marked(); const n=$('[data-kundo]'); if(n) n.focus({preventScroll:true}); return; }
-    if(b.dataset.kundo){ kidUndo.keys.forEach(k=>s.marks[k]=''); kidUndo=null; draw(); marked(); return; }
+    if(seg){ const k=seg.dataset.seg; s.marks[k]=b.dataset.v; seg.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b)); marked(); return; }
+    if(b.dataset.kfill){ const keys=MARK_KEYS.filter(k=>!s.marks[k]); undoable(`${dispName(s)} の未記入 ${keys.length}項目を「なし」に`, ()=>keys.forEach(k=>s.marks[k]='なし'), {kid:s, n:keys.length, quiet:true}); draw(); marked(); const n=$('#kidFill [data-undo]'); if(n) n.focus({preventScroll:true}); return; }
     if(b.dataset.reldel){ const [k,id]=b.dataset.reldel.split('|'); delRel(k,s.id,id); markDirty(); relDraw(k); return; }
     if(b.dataset.reladd){ const [k,id]=b.dataset.reladd.split('|'); addRel(k,s.id,id); markDirty(); relDraw(k); v.querySelector(`[data-relq="${k}"]`).focus({preventScroll:true}); v.querySelector(`[data-rellist="${k}"]`).hidden=true; return; }   // 続けて次の子を検索できるように、検索の欄に戻す
   };
@@ -2268,10 +2339,11 @@ function renderHelp(v){
     <li><b>① 取り込む</b>（C4thの新入生名簿から取り込む）：「入力用Excelを出力」で空のExcelを出し、C4thの新入生名簿の内容を1人1行で写して、「名簿を取り込む（Excel）」で読み込みます。「＋ 児童を追加」で1人ずつ入力することもできます。</li>
     <li><b>② 聞き取りの入力</b>（幼保引継ぎの内容を取り込む）：まず聞き取りシート（Word）を出力します。全園をまとめて出すことも（ZIP）、1園だけ出すこともできます。その園の名簿と、児童名・◎○のプルダウンが入ったシートです（1園につき1枚、1行に1人）。記入したら「記入したシートを取り込む」で読み込むと、確認画面のあとで児童データに入ります。名前が出た児童はシートの◎○と内容で書き換え（シートで空欄のところはアプリの内容を残す）、記入があった項目で名前が出なかったその園の児童は、未記入なら「なし」にします。記入がない項目（聞き忘れ）は変えません。</li>
     <li><b>シートを使わずに入力する</b>：②の下の表で園を選び、マスを押して ◎／○／なし を入れます。具体的な様子や「仲の良い子」「離したほうがよい子」は、氏名を押して「児童の情報」で入力します（相手は名簿から選びます）。</li>
-    <li><b>児童の情報</b>：左の目次の「児童の情報」は、どの画面からでも開けます。左の一覧で児童を選ぶと、右にその児童の入力欄が出ます。氏名・かなで検索して Enter でも開けます。「次の児童」（Ctrl＋↓）「前の児童」（Ctrl＋↑）で、同じ項目を見たまま児童を切り替えられます。◎○を付けたあと見出しの右の「残り○項目を「なし」にする」を押すと、その児童の未記入がまとめて「なし」になります（すぐあとなら「元に戻す」で戻せます）。「仲の良い子」「離したほうがよい子」は、氏名・かなの一部を入れて、出てきた児童を押すと追加されます。①②③で児童を押したときも同じ画面が開き、「戻る」で元の画面に戻ります。</li>
+    <li><b>児童の情報</b>：左の目次の「児童の情報」は、どの画面からでも開けます。左の一覧で児童を選ぶと、右にその児童の入力欄が出ます。氏名・かなで検索して Enter でも開けます。「次の児童」（Ctrl＋↓）「前の児童」（Ctrl＋↑）で、同じ項目を見たまま児童を切り替えられます。◎○を付けたあと見出しの右の「残り○項目を「なし」にする」を押すと、その児童の未記入がまとめて「なし」になります（「元に戻す」で戻せます）。「仲の良い子」「離したほうがよい子」は、氏名・かなの一部を入れて、出てきた児童を押すと追加されます。①②③で児童を押したときも同じ画面が開き、「戻る」で元の画面に戻ります。</li>
     <li><b>レベルを確認する</b>：配慮レベル・保護者対応レベルは自動で判定されます。実態と合わないときは、「児童の情報」の「確定」で上書きします。</li>
     <li><b>③ 編制する</b>：「自動編制（最初から）」を押します。結果はドラッグで手直しでき、バランス表がその場で更新されます。動かしたくない児童は🔓で固定してから「今の配置を改善」を押すと、残りの児童だけで調整し直します。</li>
     <li><b>④ 印刷する</b>：クラス名簿・下校グループ名簿・個人カルテ・単票・編制結果サマリから選んで印刷します。</li>
+    <li><b>元に戻す</b>：児童の削除、まとめて「なし」、自動編制、配置・固定の解除、取り込み、設定の初期化、全データの消去は、あとから戻せます。操作の直後は画面の下に、そのあとは「次にやること」の帯の右に「元に戻す」が出ます。新しい操作から順に20回分です。操作のあとに手で直したところは、直した内容が残ります。アプリを閉じるか、別のデータを開くと戻せなくなります。</li>
     <li><b>保存する</b>：右上の「保存（JSON）」でファイルに保存します（Ctrl＋S でも保存できます）。Chrome・Edge では、初めての保存で保存場所とファイル名を選べ、2回目からは同じファイルに上書きします。別の場所・名前にしたいときは「別名で保存」を使います。<u>このアプリはブラウザ内にデータを残しません</u>。作業の区切りごとに必ず保存し、次回は「開く（JSON）」で続きから作業してください。</li>
   </ul>
   <h2>判定ルール</h2>
@@ -2349,11 +2421,12 @@ function loadJson(text, name){
       if(!['','入','出'].includes(s.move)) s.move='';
       if(s.marks.leader==='○') s.marks.leader='◎';   // v1.7：リーダー性は あり＝◎ のみ
       s.kenshinOther=!!s.kenshinOther; s.kenshinPlace=String(s.kenshinPlace||''); return s; }), log:d.log||[]};
-  fileName=name; dirty=false; selId=null;
+  fileName=name; dirty=false; selId=null; clearUndo();
 }
 function confirmDiscard(){ return !dirty || !S.students.length || confirm('保存していない変更があります。破棄して続けますか？'); }
 
 document.addEventListener('click',e=>{
+  if(e.target.closest('[data-undo]')){ undoLast(); return; }
   const t=e.target.closest('[data-tab]'); if(t){ tab=t.dataset.tab; kidBack=null; render(); window.scrollTo(0,0); if(tab==='kids'&&$('#kQ')) $('#kQ').focus({preventScroll:true}); return; }
   const ed=e.target.closest('[data-edit]'); if(ed && !e.target.closest('dialog')){ e.preventDefault(); openKid(ed.dataset.edit); return; }
   const u=e.target.closest('[data-unm-ok],[data-unm-del]');
@@ -2363,7 +2436,8 @@ document.addEventListener('click',e=>{
       const other=k==='friends'?'apart':'friends';
       if(s[other].includes(sel.value)){ alert('同じ相手がもう一方の欄にも入っています。'); return; }
       addRel(k,id,sel.value); }
-    s.unmatched[k].splice(Number(ix),1); markDirty(); render(); return;
+    if(u.dataset.unmDel) undoable(`照合できない名前「${s.unmatched[k][Number(ix)]}」の破棄`, ()=>s.unmatched[k].splice(Number(ix),1));
+    else s.unmatched[k].splice(Number(ix),1); markDirty(); render(); return;
   }
   const a=e.target.closest('[data-act]'); if(!a) return;
   const act=a.dataset.act;
@@ -2380,26 +2454,26 @@ document.addEventListener('click',e=>{
     let list=S.students; if(dataFilter.en) list=list.filter(s=>s.en===dataFilter.en);
     if(dataFilter.dest==='reg') list=list.filter(s=>isReg(s)); if(dataFilter.dest==='sp') list=list.filter(s=>!isReg(s));
     if(!confirm(`${list.length}名分の未記入の項目を「なし」にします。聞き取りで該当なしと確認できている場合だけ実行してください。`)) return;
-    list.forEach(s=>MARK_KEYS.forEach(k=>{ if(!s.marks[k]) s.marks[k]='なし'; })); markDirty(); render(); }
+    undoable(`${list.length}名の未記入をまとめて「なし」に`, ()=>list.forEach(s=>MARK_KEYS.forEach(k=>{ if(!s.marks[k]) s.marks[k]='なし'; }))); markDirty(); render(); }
   if(act==='mxFill'){
     const list=S.students.filter(s=>mxEn==='*'||s.en===mxEn);
     if(!confirm(`この表の ${list.length}名分の未記入を「なし」にします。`)) return;
-    list.forEach(s=>MARK_KEYS.forEach(k=>{ if(!s.marks[k]) s.marks[k]='なし'; })); markDirty(); render(); }
+    undoable(`${list.length}名の未記入をまとめて「なし」に`, ()=>list.forEach(s=>MARK_KEYS.forEach(k=>{ if(!s.marks[k]) s.marks[k]='なし'; }))); markDirty(); render(); }
   if(act==='runFresh'){
     const placed=S.students.some(s=>isTarget(s)&&s.cls>0&&!s.lock);
     if(placed && !confirm('固定（🔒）していない児童の配置をやり直します。手動で調整した内容も変わります。よろしいですか？')) return;
     a.disabled=true; a.textContent='計算中…'; setTimeout(()=>runFormation('fresh'),30); }
   if(act==='runImprove'){ a.disabled=true; a.textContent='計算中…'; setTimeout(()=>runFormation('improve'),30); }
-  if(act==='unlockAll'){ S.students.forEach(s=>s.lock=false); markDirty(); render(); }
-  if(act==='clearCls'){ if(!confirm('すべての児童の配置と固定を解除します。よろしいですか？')) return; S.students.forEach(s=>{s.cls=0;s.lock=false;}); addLog('解除','全員','','','配置をすべて解除'); markDirty(); render(); }
+  if(act==='unlockAll'){ undoable('固定をすべて解除', ()=>S.students.forEach(s=>s.lock=false)); markDirty(); render(); }
+  if(act==='clearCls'){ if(!confirm('すべての児童の配置と固定を解除します。よろしいですか？')) return; undoable('配置をすべて解除', ()=>S.students.forEach(s=>{s.cls=0;s.lock=false;})); addLog('解除','全員','','','配置をすべて解除'); markDirty(); render(); }
   if(act==='unsel'){ selId=null; render(); }
   if(act==='doPrint') doPrint();
-  if(act==='resetCrit'){ S.settings.crit=defaultSettings().crit; const d=defaultSettings(); S.settings.wArea=d.wArea; S.settings.wEn=d.wEn; S.settings.wFriend=d.wFriend; markDirty(); render(); }
+  if(act==='resetCrit'){ const d=defaultSettings(); undoable('編制の条件を初期値に戻す', ()=>{ S.settings.crit=d.crit; S.settings.wArea=d.wArea; S.settings.wEn=d.wEn; S.settings.wFriend=d.wFriend; }); markDirty(); render(); }
   if(act==='disAdd'){ S.settings.dismissal.push({name:'新しいグループ',area:'',color:'#dddddd',town:'',chome:''}); markDirty(); render(); }
-  if(act==='wipe'){ if(!confirm('すべての児童データと編制結果を消去します。元に戻せません。よろしいですか？')) return; S.students=[]; S.log=[]; markDirty(); render(); }
+  if(act==='wipe'){ if(!confirm('すべての児童データと編制結果を消去します。よろしいですか？\n（「元に戻す」で戻せるのは、このアプリを閉じるまでです）')) return; undoable('全データの消去', ()=>{ S.students=[]; S.log=[]; }); markDirty(); render(); }
 });
 document.addEventListener('click',e=>{
-  const d=e.target.closest('[data-dis-del]'); if(d){ S.settings.dismissal.splice(Number(d.dataset.disDel),1); markDirty(); render(); }
+  const d=e.target.closest('[data-dis-del]'); if(d){ undoable('下校グループの削除', ()=>S.settings.dismissal.splice(Number(d.dataset.disDel),1)); markDirty(); render(); }
   const u=e.target.closest('[data-dis-up]'); if(u){ const i=Number(u.dataset.disUp); const a=S.settings.dismissal; [a[i-1],a[i]]=[a[i],a[i-1]]; markDirty(); render(); }
 });
 /* Excelから取込：児童データがあるときは、取り込み方を選んでもらう */
@@ -2421,7 +2495,7 @@ function startImport(){
     <div class="panel" style="margin:8px 0">
       <button type="button" class="danger" data-imp="replace">入れ替える</button>
       <ul style="margin:6px 0 0"><li>今の児童データと編制の結果・記録を<b>すべて消して</b>、Excelの児童だけにします（設定は残ります）</li></ul></div>
-    <p class="muted">どちらの場合も、取り込む前に「保存（JSON）」しておくと、そのファイルを開いて元に戻せます。</p>
+    <p class="muted">どちらの場合も、取り込んだあとに「元に戻す」で戻せます（アプリを閉じるまで）。念のため、取り込む前に「保存（JSON）」しておくと安心です。</p>
   </div>`;
   d.onchange=null;
   d.onclick=e=>{
@@ -2445,7 +2519,7 @@ $('#btnSave').onclick=()=>{ if(!S.students.length && !confirm('児童データ�
 $('#btnSaveAs').onclick=()=>{ if(!S.students.length && !confirm('児童データが空です。保存しますか？')) return; saveJson(true); };
 /* Ctrl＋S（Mac は ⌘＋S）で保存 */
 document.addEventListener('keydown',e=>{ if((e.ctrlKey||e.metaKey) && !e.shiftKey && e.key.toLowerCase()==='s'){ e.preventDefault(); $('#btnSave').click(); } });
-$('#btnNew').onclick=()=>{ if(!confirmDiscard()) return; S={settings:defaultSettings(), students:[], log:[]}; fileName=''; fileHandle=null; dirty=false; selId=null; tab='dash'; render(); };
+$('#btnNew').onclick=()=>{ if(!confirmDiscard()) return; S={settings:defaultSettings(), students:[], log:[]}; fileName=''; fileHandle=null; dirty=false; selId=null; clearUndo(); tab='dash'; render(); };
 $('#fileXlsx').onchange=async e=>{
   const f=e.target.files[0]; e.target.value=''; if(!f) return;
   try{
@@ -2453,11 +2527,11 @@ $('#fileXlsx').onchange=async e=>{
     if(importMode==='merge' && S.students.length){
       const diffs=mergeNameDiffs(p);
       if(diffs.length && !confirm(`IDが同じなのに氏名が違う児童が ${diffs.length}名 います。\n\n${diffs.slice(0,10).join('\n')}${diffs.length>10?'\n…ほか'+(diffs.length-10)+'名':''}\n\nIDの付け方が変わっている場合は、別の児童の情報で上書きされます。このまま取り込みますか？`)) return;
-      const r=importMerge(p, f.name); dirty=true; tab='data'; selId=null; render();
+      const r=undoable('名簿の取り込み（照らし合わせ）', ()=>importMerge(p, f.name)); dirty=true; tab='data'; selId=null; render();
       alert(`IDで照らし合わせて取り込みました（シート「${r.sheet}」）\n\n・Excelの児童 ${r.n}名：情報を更新 ${r.updated}名／新しく追加 ${r.added}名\n・Excelになく、そのまま残した児童 ${r.kept}名\n・配慮レベルの確定値を反映した児童 ${r.lvOv}名\n・保護者対応レベルの確定値を反映した児童 ${r.parOv}名\n・照合できなかった名前 ${r.unmatched}件（新しく見つかった分）` + (r.dobNg.length?`\n・生年月日を読み取れなかった児童 ${r.dobNg.length}名`:'') + `\n\n取り込んだ内容は、まだファイルに保存されていません。右上の「保存（JSON）」で保存してください。`);
       return;
     }
-    const r=importReplace(p, f.name); fileName=''; fileHandle=null; dirty=true; tab='data'; selId=null; render();
+    const r=undoable('名簿の取り込み（入れ替え）', ()=>importReplace(p, f.name), {file:true}); fileName=''; fileHandle=null; dirty=true; tab='data'; selId=null; render();
     alert(`取り込みが完了しました（シート「${r.sheet}」）\n\n・児童 ${r.n}名（うち特別支援学級・対象外 ${r.special}名）\n・配慮レベルの確定値を引き継いだ児童 ${r.lvOv}名\n・保護者対応レベルの確定値を引き継いだ児童 ${r.parOv}名\n・照合できなかった名前 ${r.unmatched}件` + (r.dobNg.length?`\n・生年月日を読み取れなかった児童 ${r.dobNg.length}名`:'') + `\n\n取り込んだ内容は、まだファイルに保存されていません。右上の「保存（JSON）」で保存してください。`);
   }catch(err){ alert('取り込みに失敗しました：\n'+err.message); }
 };
@@ -2522,10 +2596,12 @@ let _todoItems=[];
 function renderTodo(){
   const bar=$('#todoBar'); if(!bar) return;
   try{ _todoItems=calcTodo(); }catch(e){ _todoItems=[]; }
-  if(!_todoItems.length){ bar.hidden=true; bar.innerHTML=''; return; }
+  const u=undoStack[undoStack.length-1];
+  if(!_todoItems.length && !u){ bar.hidden=true; bar.innerHTML=''; return; }
   bar.hidden=false;
   bar.innerHTML='<span class="td-h">次にやること</span>'+_todoItems.map((t,i)=>
-    `<button class="td-item ${t.lv}" data-todo="${i}" title="${t.lv==='p'?'押すと保存します':'押すとその画面へ移ります'}"><span class="mk">${t.mark}</span>${esc(t.text)}</button>`).join('');
+    `<button class="td-item ${t.lv}" data-todo="${i}" title="${t.lv==='p'?'押すと保存します':'押すとその画面へ移ります'}"><span class="mk">${t.mark}</span>${esc(t.text)}</button>`).join('')
+    + (u?`<button class="td-undo" data-undo="1" title="直前の操作を元に戻します：${esc(u.label)}">元に戻す：${esc(u.label)}</button>`:'');
 }
 $('#todoBar').addEventListener('click',e=>{
   const b=e.target.closest('[data-todo]'); if(!b) return;
